@@ -12,6 +12,18 @@ include_config_on_deploy = true
 [webhooks]
 api_version = "2026-07"
 
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/customers"
+  compliance_topics = [ "customers/data_request", "customers/redact" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/shop"
+  compliance_topics = [ "shop/redact" ]
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app/uninstalled"
+
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = "write_products"
