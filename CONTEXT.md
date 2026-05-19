@@ -275,6 +275,68 @@ Deferred (post-launch): monthly summary, inactivity nudge, runaway-cost warnings
 - R2 presigned URL hardening: 5-min TTL, scoped per object, server-enforced content-type and size limits
 - External pentest **deferred** until $5k MRR
 
+### App UI/UX Design
+
+#### Information Architecture
+- Top-level nav (`<s-app-nav>`): **Drops** + **Settings** + `?` Help icon (top-right).
+- No separate Color Library route — lives inside Settings as one of three sections (Brand Canvas, Plan & Billing, Color Library).
+
+#### Drops List (the home view)
+Two-section layout: in-progress drops as cards on top (progress, status badge, needs-review indicator), recent completed drops as a dense `<s-table>` below. Primary "New Drop" CTA top-right. First-install empty state pairs an illustration, value statement, and the primary CTA.
+
+#### New-Drop Wizard
+Multi-step with separate routes + a persistent stepper at the top:
+1. `/app/drops/new/scope` — Resource Picker modal + JIT color reference modal
+2. `/app/drops/new/upload` — drop-zone → thumbnail grid + per-photo upload progress → explicit "Process N photos" CTA, with live credit estimate; 6 concurrent direct-to-R2 uploads; no hard cap
+3. `/app/drops/:dropId/processing` — overall progress + per-stage breakdown + virtualized thumbnail grid + "email me when done" link; SSE-driven
+4. `/app/drops/:dropId/review` — Review Queue (when needed)
+5. `/app/drops/:dropId/summary` — completed Drop summary card
+
+Navigation: visible Back button in step header + clickable stepper segments for completed steps + "Save and exit" returns to Drops list with state preserved. Guards on destructive back-navigation (e.g., scope is locked once uploads begin). Browser Back works as a bonus.
+
+#### Review Queue Screen
+One large card per row, sorted lowest-confidence first, color reference swatch inline next to the photo for visual comparison. Each card: photo + editable chips (Product, Color, Role) scoped to the Drop Scope + Accept / Reject buttons. No bulk actions or keyboard shortcuts at MVP.
+
+#### Empty States
+Per-surface, distinct illustration + one-line value statement + primary CTA + optional help-center link. Review-queue-empty is framed as a positive end-state (no CTA). In-progress section hides when empty rather than rendering a placeholder.
+
+#### Responsive / Mobile
+Full mobile support at 375px for: Drops list, Settings (all sections including plan changes, brand canvas upload, color references), Review Queue, Processing view, Summary. The **bulk upload step is desktop-only** with clear messaging ("DropShelf is designed for dragging hundreds of photos at once — please continue on a desktop browser").
+
+#### Loading States
+Polaris-standard. Skeleton screens for initial content loads. Inline spinners on action buttons. **Optimistic UI** for trivial actions (Review Queue accept/reject, Settings toggles). No loading state for transitions under 200ms.
+
+#### Visual Style
+Pure Polaris Web Components defaults for all in-app tokens (colors, fonts, spacing) — passes App Store review easily and feels native inside Shopify Admin. Brand personality lives in **illustrations** (empty states, onboarding) and the marketing site, not in in-app tokens.
+
+### Wireframes
+Layout sketches + Polaris WC component trees for the four key screens (Drops list, Upload, Processing, Review Queue) in [docs/wireframes.md](./docs/wireframes.md). Settings sections and minor screens described in prose.
+
+### Microcopy
+Style guide in [docs/microcopy.md](./docs/microcopy.md): direct, friendly, terse. Imperative CTAs. Blame-neutral errors. Numerals over words. No "please," no "sorry," no celebratory adjectives.
+
+### Accessibility
+WCAG 2.1 AA target. axe-core integrated in CI to catch a11y regressions on every PR. One manual NVDA/VoiceOver pass on the four key screens before public App Store launch.
+
+### Brand Assets
+DIY visual system to control costs:
+- **Logo**: hand-composed in Figma using Phosphor/Lucide icons as building blocks; bold and readable at 64×64 for App Store thumbnail.
+- **Illustrations**: [Storyset](https://storyset.com) for all empty-state and onboarding illustrations — one consistent style across the app and marketing site; customizable accent color; $5 one-time to remove attribution.
+- **Icons in-app**: Polaris's built-in `<s-icon>` library.
+
+### Marketing Site
+- **Stack**: Astro + Starlight on Cloudflare Pages.
+- **Domains**: `dropshelf.app` for marketing + docs + legal; `app.dropshelf.app` for the embedded Shopify app on Fly.
+- **Home page structure**: hero → 90s autoplay-muted captioned video → problem → solution → pricing → FAQ → footer.
+- **SEO targets**: `shopify bulk variant images`, `fashion product photo automation`. `SoftwareApplication` JSON-LD for App Store snippet enhancement.
+
+### Transactional Email Copy
+Five templates documented in [docs/emails.md](./docs/emails.md): Welcome, Drop Completed, Drop Needs Attention, Trial Ending in 2 Days, Credit Usage at 80%.
+- **Sender**: `Mahmuda from DropShelf <hi@dropshelf.app>`
+- **Reply path**: real inbox (founder reads), switched to noreply only when volume requires it.
+- **Templates**: `@react-email/components` TSX files in `app/lib/email/templates/`; sent via Resend.
+- **DNS**: SPF + DKIM + DMARC (quarantine policy) on `dropshelf.app` apex. Domain warmed up by sending first 20 emails to the beta cohort over a week before App Store launch.
+
 ### Help Center
 Public help center on Mintlify (or Astro Starlight) with ~10 launch articles covering install, first Drop, color references, plan changes, troubleshooting. In-app "Need help?" link (Q47) deep-links to context-relevant article based on the current screen.
 
