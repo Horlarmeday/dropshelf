@@ -30,6 +30,5 @@ exists ./bin/settings.sh
 source ./bin/settings.sh
 checkValidAddress
 
-yarn
-yarn shopify app dev --tunnel-url $SERVER_ADDR --skip-dependencies-installation
-# yarn shopify app dev --help
+pnpm
+pnpm shopify app dev --tunnel-url $SERVER_ADDR --skip-dependencies-installation
