@@ -33,3 +33,5 @@ yarn.lock
 # OS junk
 .DS_Store
 
+# Added by code-review-graph
+.code-review-graph/
