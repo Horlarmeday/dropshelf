@@ -1,0 +1,18 @@
+# pnpm workspaces config.
+#
+# Replaces the `workspaces` field in package.json, which pnpm 9+ no longer
+# reads. The template uses one workspace (extensions) for Shopify app
+# extensions; DropShelf adds none of its own at MVP (single package).
+packages:
+  - "extensions/*"
+
+# Allowlist for postinstall scripts. pnpm 10+ blocks all postinstall scripts
+# by default unless listed here. Prisma needs to generate its engine binary,
+# esbuild needs to install its platform binary, etc.
+onlyBuiltDependencies:
+  - "@parcel/watcher"
+  - "@prisma/client"
+  - "@prisma/engines"
+  - esbuild
+  - prisma
+  - unrs-resolver

@@ -1,0 +1,36 @@
+// DropShelf Prisma schema.
+//
+// Datasource: PostgreSQL (Neon in production; local Postgres in dev; docker
+// compose Postgres for integration tests). The Shopify React Router 7 template
+// ships with SQLite by default; ADR 0006 and the PRD §"Code organization"
+// pin DropShelf to PostgreSQL. Full domain schema lands in issue #6 — this
+// file holds only the template's Session model for now.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
