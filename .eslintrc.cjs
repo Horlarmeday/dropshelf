@@ -34,6 +34,22 @@ module.exports = {
       "error",
       { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
     ],
+    // ADR 0005: Polaris Web Components only. Polaris React is deprecated and
+    // forbidden anywhere in this repo. Use `<s-*>` host elements, or compose a
+    // custom Web Component in app/components/web-components/ if a primitive is
+    // missing. `@shopify/polaris-types` is the WC type package and is allowed.
+    "no-restricted-imports": [
+      "error",
+      {
+        patterns: [
+          {
+            group: ["@shopify/polaris", "@shopify/polaris/*"],
+            message:
+              "Polaris React is forbidden (ADR 0005). Use Polaris Web Components (<s-*>) instead.",
+          },
+        ],
+      },
+    ],
   },
 
   overrides: [
