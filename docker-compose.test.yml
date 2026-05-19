@@ -1,0 +1,44 @@
+# Integration test substrate.
+#
+# Brings up Postgres + Redis on isolated host ports so `pnpm test:integration`
+# can run without colliding with a dev Postgres or Redis on the standard ports.
+#
+# Lifecycle:
+#   pnpm test:up    # boots both, healthchecks ensure ready-state
+#   pnpm test:integration
+#   pnpm test:down  # tears down and removes the named volumes
+#
+# Why isolated ports (5433/6380)?
+#   - 5432/6379 typically host the developer's everyday Postgres/Redis.
+#   - Tests must never touch those: integration suites drop tables and
+#     truncate data wholesale between specs.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dropshelf-test-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: dropshelf_test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      # In-memory storage — fast and ephemeral, exactly right for tests.
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d dropshelf_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    container_name: dropshelf-test-redis
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
