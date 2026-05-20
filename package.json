@@ -10,8 +10,11 @@
     "config:use": "shopify app config use",
     "env": "shopify app env",
     "start": "react-router-serve ./build/server/index.js",
+    "start:web": "react-router-serve ./build/server/index.js",
+    "start:worker": "tsx worker/index.ts",
     "docker-start": "npm run setup && npm run start",
     "setup": "prisma generate && prisma migrate deploy",
+    "migrate:deploy": "prisma migrate deploy",
     "lint": "eslint --ignore-path .gitignore --cache --cache-location ./node_modules/.cache/eslint .",
     "shopify": "shopify",
     "prisma": "prisma",
@@ -27,6 +30,7 @@
   "engines": {
     "node": ">=20.19 <22 || >=22.12"
   },
+  "packageManager": "pnpm@10.17.1",
   "dependencies": {
     "@prisma/client": "^6.16.3",
     "@react-router/dev": "^7.12.0",
@@ -43,6 +47,7 @@
     "react-dom": "^18.3.1",
     "react-i18next": "^17.0.8",
     "react-router": "^7.12.0",
+    "tsx": "4.21.0",
     "vite-tsconfig-paths": "^5.1.4"
   },
   "devDependencies": {
@@ -63,7 +68,6 @@
     "eslint-plugin-react-hooks": "^4.6.2",
     "graphql-config": "^5.1.1",
     "prettier": "^3.6.2",
-    "tsx": "4.21.0",
     "typescript": "^5.9.3",
     "vite": "^6.3.6",
     "vitest": "^3.2.4"

@@ -64,9 +64,9 @@ This launches `shopify app dev`, which:
 - Prints a "Press P to preview" prompt — pressing `P` opens your dev store with
   the app installed inside Shopify Admin.
 
-The worker process (`worker/index.ts`) is **not** started by `pnpm dev`. It's a
-placeholder until issue #7 introduces BullMQ; running it directly will exit
-non-zero with an explanatory error.
+The worker process (`worker/index.ts`) is **not** started by `pnpm dev`. It's
+a placeholder heartbeat loop until issue #7 introduces BullMQ. Run it locally
+with `pnpm start:worker` if you want to see the heartbeat log line.
 
 ## 6. Run the tests
 
@@ -106,14 +106,83 @@ pnpm typecheck         # react-router typegen + tsc --noEmit
 pnpm build             # production bundle
 ```
 
+## 8. Production deployment (Fly.io two-app topology)
+
+DropShelf production runs as two Fly.io apps from a **single Docker image**
+(ADR 0006): `dropshelf-web` (the RR7 server) and `dropshelf-worker` (BullMQ
+consumer; placeholder heartbeat until #7). The image is defined by the
+multi-stage `Dockerfile` at the repo root; each Fly app picks its start
+command from `fly.web.toml` / `fly.worker.toml`.
+
+### One-time setup (HITL)
+
+1. `flyctl auth login`
+2. `flyctl apps create dropshelf-web --org <org>`
+3. `flyctl apps create dropshelf-worker --org <org>`
+4. Provision a Neon Pro project, enable **7-day PITR** in the Neon console,
+   and grab two connection strings:
+   - **Pooled** (PgBouncer, `?pgbouncer=true&connect_timeout=15`) for web.
+   - **Direct** for the worker (long-lived BullMQ + Prisma transactions
+     break under PgBouncer transaction-mode pooling).
+5. Provision Redis (Upstash recommended; Fly Redis is also Upstash-backed).
+   Real BullMQ usage lands in #7 — set a placeholder URL until then.
+6. Create the GitHub Actions secret `FLY_API_TOKEN`
+   (`flyctl tokens create deploy -x 8760h`).
+
+### Set secrets
+
+The web and worker apps share most secrets but differ on `DATABASE_URL`:
+
+```bash
+# Web — pooled DSN
+flyctl secrets set --app dropshelf-web \
+  DATABASE_URL="postgres://...neon.tech/...-pooler?...&pgbouncer=true" \
+  SHOPIFY_API_KEY="..." \
+  SHOPIFY_API_SECRET="..." \
+  SHOPIFY_APP_URL="https://app.dropshelf.app" \
+  SCOPES="write_products,write_files" \
+  REDIS_URL="rediss://..."
+
+# Worker — direct DSN
+flyctl secrets set --app dropshelf-worker \
+  DATABASE_URL="postgres://...neon.tech/...?sslmode=require" \
+  SHOPIFY_API_KEY="..." \
+  SHOPIFY_API_SECRET="..." \
+  SHOPIFY_APP_URL="https://app.dropshelf.app" \
+  SCOPES="write_products,write_files" \
+  REDIS_URL="rediss://..."
+```
+
+### Deploy
+
+Pushing to `main` triggers `.github/workflows/deploy.yml`, which deploys
+web first (running `pnpm migrate:deploy` as the Fly `release_command`) and
+then the worker. Manual deploys:
+
+```bash
+flyctl deploy --config fly.web.toml --app dropshelf-web --remote-only
+flyctl deploy --config fly.worker.toml --app dropshelf-worker --remote-only
+```
+
+### Healthcheck
+
+`GET /healthz` on the web app returns:
+
+- **200** with `{ ok: true, postgres: "ok", redis: "skipped", ... }` when
+  Postgres responds to `SELECT 1`.
+- **503** with `{ ok: false, postgres: "fail", error: "..." }` otherwise.
+
+Redis is reported as `skipped` until issue #7 wires the BullMQ client.
+
 ## What's deferred to later issues
 
-This page covers the issue #2 baseline only. The following are explicitly
-deferred (don't add them here):
+The following remain explicitly deferred:
 
 - Full Prisma schema and seed script — **#6**.
-- BullMQ queues, Redis-backed worker scaffolding — **#7**.
-- Dockerfile + Fly deployment — **#4**.
-- Polaris Web Components shell and IA — **#3**.
+- BullMQ queues, Redis-backed worker scaffolding, healthcheck Redis probe
+  — **#7**.
+- Sentry / Axiom observability — **#32**.
+- Polaris Web Components shell and IA — **#3** (delivered).
+- Dockerfile + Fly deployment — **#4** (delivered).
 
 Each of those issues updates this doc as it lands.

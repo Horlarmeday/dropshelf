@@ -1,0 +1,29 @@
+# Fly.io config for the DropShelf worker app (ADR 0006).
+#
+# Same image as `dropshelf-web`, different start command. The worker is
+# private — no public ports, no HTTP service. Until BullMQ wiring lands in
+# issue #7 this process is a placeholder heartbeat loop that logs every 10
+# seconds; Fly's process liveness is the readiness signal. The worker never
+# runs Prisma migrations — that's the web app's `release_command`.
+
+app = "dropshelf-worker"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  strategy = "rolling"
+
+[env]
+  NODE_ENV = "production"
+
+[processes]
+  worker = "pnpm start:worker"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
+  processes = ["worker"]

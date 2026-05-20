@@ -1,0 +1,46 @@
+# Deploy DropShelf to Fly.io on every push to main.
+#
+# Two parallel jobs deploy from the same Dockerfile (ADR 0006) to two Fly
+# apps: `dropshelf-web` and `dropshelf-worker`. The web job runs first so
+# its `release_command` (Prisma migrate deploy) lands before the worker
+# rolls — the worker never runs migrations and assumes the schema exists.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-web:
+    name: Deploy dropshelf-web
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: flyctl deploy (web)
+        run: flyctl deploy --config fly.web.toml --app dropshelf-web --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+  deploy-worker:
+    name: Deploy dropshelf-worker
+    needs: deploy-web
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: flyctl deploy (worker)
+        run: flyctl deploy --config fly.worker.toml --app dropshelf-worker --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

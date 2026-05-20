@@ -1,0 +1,52 @@
+# Fly.io config for the DropShelf web app (ADR 0006).
+#
+# Same image as `dropshelf-worker`, different start command. The web app
+# serves the React Router 7 server on port 8080 and exposes a public HTTPS
+# listener. Prisma migrations run via `release_command` so web boot stays
+# fast and the worker app never races the schema.
+
+app = "dropshelf-web"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  # Runs once per release, before any new machines roll out. Migrations run
+  # from the web app only; the worker app never runs migrations.
+  release_command = "pnpm migrate:deploy"
+  strategy = "rolling"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "8080"
+
+[processes]
+  app = "pnpm start:web"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "15s"
+    method = "GET"
+    timeout = "5s"
+    path = "/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
+  processes = ["app"]
