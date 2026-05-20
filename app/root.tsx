@@ -1,5 +1,7 @@
 import { Links, Meta, Outlet, Scripts, ScrollRestoration } from "react-router";
 
+import "./lib/i18n";
+
 export default function App() {
   return (
     <html lang="en">

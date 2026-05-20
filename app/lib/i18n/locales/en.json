@@ -1,0 +1,38 @@
+{
+  "nav": {
+    "drops": "Drops",
+    "settings": "Settings",
+    "help": "Help"
+  },
+  "drops": {
+    "header": {
+      "title": "Drops",
+      "newDrop": "New Drop"
+    },
+    "empty": {
+      "title": "Photo Drops",
+      "value": "Turn your photo dump into a finished catalog in minutes.",
+      "cta": "Run your first Drop",
+      "howItWorks": "How DropShelf works"
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "brandCanvas": {
+      "heading": "Brand Canvas",
+      "placeholder": "Set the background canvas applied to every processed photo."
+    },
+    "planBilling": {
+      "heading": "Plan & Billing",
+      "placeholder": "View your plan, credit balance, and usage cap."
+    },
+    "colorLibrary": {
+      "heading": "Color Library",
+      "placeholder": "Manage color references used by the matching pipeline."
+    }
+  },
+  "help": {
+    "title": "Help",
+    "placeholder": "Send the team a question. Auto-attaches your shop and recent activity."
+  }
+}
