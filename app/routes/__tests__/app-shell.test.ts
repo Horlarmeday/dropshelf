@@ -1,9 +1,15 @@
 // App-shell route smoke tests.
 //
 // Per the issue #3 TDD plan (band: tdd:test-after), these tests lock the
-// non-trivial loader behavior — auth required, redirect on unauthenticated
-// requests, all three top-nav routes resolve — without asserting on layout.
-// Layout/copy verification is the human click-through gap surfaced in the PR.
+// non-trivial loader behavior — auth required at the parent boundary,
+// redirect on unauthenticated requests, all three top-nav routes resolve —
+// without asserting on layout. Layout/copy verification is the human
+// click-through gap surfaced in the PR.
+//
+// The auth boundary is `app/routes/app.tsx`. Child loaders (`app._index`,
+// `app.drops._index`, etc.) do not re-call `authenticate.admin` because RR7
+// invokes them without the document request's shop/host/id_token query
+// params, which would bounce every navigation to /auth/login.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -78,20 +84,13 @@ describe("app shell loader", () => {
 describe("top-nav route loaders", () => {
   beforeEach(() => {
     authenticateAdmin.mockReset();
-    authenticateAdmin.mockResolvedValue({
-      session: { shop: "example.myshopify.com" },
-    });
   });
 
-  it("/app redirects to /app/drops", async () => {
+  it("/app redirects to /app/drops without re-authenticating", async () => {
     const { loader } = await import("../app._index");
 
     try {
-      await loader({
-        request: buildRequest("/app"),
-        params: {},
-        context: {},
-      } as Parameters<typeof loader>[0]);
+      await loader();
       throw new Error("loader should have thrown a redirect response");
     } catch (thrown) {
       expect(thrown).toBeInstanceOf(Response);
@@ -99,36 +98,29 @@ describe("top-nav route loaders", () => {
       expect(response.status).toBe(302);
       expect(response.headers.get("Location")).toBe("/app/drops");
     }
+
+    expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 
-  it("/app/drops loader resolves when authenticated", async () => {
+  it("/app/drops loader resolves without calling authenticate.admin", async () => {
     const { loader } = await import("../app.drops._index");
-    const result = await loader({
-      request: buildRequest("/app/drops"),
-      params: {},
-      context: {},
-    } as Parameters<typeof loader>[0]);
+    const result = await loader();
     expect(result).toBeNull();
+    expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 
-  it("/app/settings loader resolves when authenticated", async () => {
+  it("/app/settings loader resolves without calling authenticate.admin", async () => {
     const { loader } = await import("../app.settings._index");
-    const result = await loader({
-      request: buildRequest("/app/settings"),
-      params: {},
-      context: {},
-    } as Parameters<typeof loader>[0]);
+    const result = await loader();
     expect(result).toBeNull();
+    expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 
-  it("/app/help loader resolves when authenticated", async () => {
+  it("/app/help loader resolves without calling authenticate.admin", async () => {
     const { loader } = await import("../app.help._index");
-    const result = await loader({
-      request: buildRequest("/app/help"),
-      params: {},
-      context: {},
-    } as Parameters<typeof loader>[0]);
+    const result = await loader();
     expect(result).toBeNull();
+    expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 });
 

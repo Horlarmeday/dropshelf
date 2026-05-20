@@ -1,10 +1,9 @@
-import type { LoaderFunctionArgs } from "react-router";
 import { useTranslation } from "react-i18next";
 
-import { authenticate } from "../shopify.server";
+// Auth boundary is the parent layout (`app/routes/app.tsx`). Child loaders
+// do not re-call `authenticate.admin` — see app._index.tsx for the why.
 
-export const loader = async ({ request }: LoaderFunctionArgs) => {
-  await authenticate.admin(request);
+export const loader = async () => {
   return null;
 };
 
