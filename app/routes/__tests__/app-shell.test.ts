@@ -44,10 +44,14 @@ describe("app shell loader", () => {
     });
   });
 
-  it("propagates the Shopify auth redirect when unauthenticated", async () => {
+  it("propagates the auth redirect Response thrown by authenticate.admin", async () => {
+    // Under managed installation + token exchange, authenticate.admin throws a
+    // Response that App Bridge follows to re-acquire a session token. The
+    // exact Location is an SDK implementation detail; we lock in only that
+    // the loader does not swallow the redirect.
     const redirectResponse = new Response(null, {
       status: 302,
-      headers: { Location: "/auth/login?shop=example.myshopify.com" },
+      headers: { Location: "/auth/session-token" },
     });
     authenticateAdmin.mockImplementationOnce(() => {
       throw redirectResponse;
@@ -66,9 +70,7 @@ describe("app shell loader", () => {
       expect(thrown).toBeInstanceOf(Response);
       const response = thrown as Response;
       expect(response.status).toBe(302);
-      expect(response.headers.get("Location")).toBe(
-        "/auth/login?shop=example.myshopify.com",
-      );
+      expect(response.headers.get("Location")).toBe("/auth/session-token");
     }
   });
 });
@@ -127,5 +129,47 @@ describe("top-nav route loaders", () => {
       context: {},
     } as Parameters<typeof loader>[0]);
     expect(result).toBeNull();
+  });
+});
+
+describe("public index route", () => {
+  it("forwards a request with ?shop= into /app", async () => {
+    const { loader } = await import("../_index/route");
+
+    try {
+      await loader({
+        request: new Request(
+          "https://app.dropshelf.io/?shop=example.myshopify.com&host=abc",
+        ),
+        params: {},
+        context: {},
+      } as Parameters<typeof loader>[0]);
+      throw new Error("loader should have thrown a redirect response");
+    } catch (thrown) {
+      expect(thrown).toBeInstanceOf(Response);
+      const response = thrown as Response;
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe(
+        "/app?shop=example.myshopify.com&host=abc",
+      );
+    }
+  });
+
+  it("redirects to the App Store listing when there is no shop param", async () => {
+    const { loader } = await import("../_index/route");
+
+    try {
+      await loader({
+        request: new Request("https://app.dropshelf.io/"),
+        params: {},
+        context: {},
+      } as Parameters<typeof loader>[0]);
+      throw new Error("loader should have thrown a redirect response");
+    } catch (thrown) {
+      expect(thrown).toBeInstanceOf(Response);
+      const response = thrown as Response;
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe("https://apps.shopify.com");
+    }
   });
 });
