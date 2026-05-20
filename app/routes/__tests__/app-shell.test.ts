@@ -86,19 +86,19 @@ describe("top-nav route loaders", () => {
     authenticateAdmin.mockReset();
   });
 
-  it("/app redirects to /app/drops without re-authenticating", async () => {
-    const { loader } = await import("../app._index");
+  it("/app renders the same loader as /app/drops (no server-side redirect)", async () => {
+    // A server-side redirect /app -> /app/drops would drop the document
+    // request's session-token query params and bounce the second request
+    // through the SDK's login path. /app re-exports the Drops loader so
+    // the canonical URL works without that hop.
+    const indexModule = await import("../app._index");
+    const dropsModule = await import("../app.drops._index");
 
-    try {
-      await loader();
-      throw new Error("loader should have thrown a redirect response");
-    } catch (thrown) {
-      expect(thrown).toBeInstanceOf(Response);
-      const response = thrown as Response;
-      expect(response.status).toBe(302);
-      expect(response.headers.get("Location")).toBe("/app/drops");
-    }
+    expect(indexModule.loader).toBe(dropsModule.loader);
+    expect(indexModule.default).toBe(dropsModule.default);
 
+    const result = await indexModule.loader();
+    expect(result).toBeNull();
     expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 
