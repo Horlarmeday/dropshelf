@@ -20,14 +20,38 @@ export default function DropsIndex() {
         {t("drops.header.newDrop")}
       </s-button>
 
-      <s-section>
-        <s-stack direction="block" gap="large-100" alignItems="center">
-          <s-heading>{t("drops.empty.value")}</s-heading>
-          <s-button variant="primary" href="/app/drops/new">
-            {t("drops.empty.cta")}
-          </s-button>
-          <s-link href="/app/help">{t("drops.empty.howItWorks")}</s-link>
-        </s-stack>
+      <s-section accessibilityLabel="Empty state section">
+        <s-grid gap="base" justifyItems="center" paddingBlock="large-400">
+          <s-box maxInlineSize="250px" maxBlockSize="250px">
+            <s-image
+              aspectRatio="1/0.5"
+              src="https://cdn.shopify.com/static/images/polaris/patterns/callout.png"
+              alt="A stylized graphic of four characters, each holding a puzzle piece"
+            />
+          </s-box>
+          <s-grid justifyItems="center" maxInlineSize="450px" gap="base">
+            <s-stack alignItems="center">
+              <s-heading>{t("drops.empty.title")}</s-heading>
+              <s-paragraph>
+                {t("drops.empty.value")}
+              </s-paragraph>
+            </s-stack>
+            <s-button-group>
+              <s-button
+                href="/app/help"
+                slot="secondary-actions"
+                aria-label="Learn how it works"
+              >
+                {" "}
+                {t("drops.empty.howItWorks")}
+              </s-button>
+              <s-button slot="primary-action" href="/app/drops/new">
+                {" "}
+                {t("drops.empty.cta")}
+              </s-button>
+            </s-button-group>
+          </s-grid>
+        </s-grid>
       </s-section>
     </s-page>
   );
