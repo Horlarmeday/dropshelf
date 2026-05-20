@@ -64,12 +64,9 @@ export async function setup(): Promise<void> {
     probeTcp(redis.host, redis.port, 30_000),
   ]);
 
-  // Apply the Prisma schema to the test DB. Uses `prisma db push` rather than
-  // `migrate deploy` because issue #2 ships no committed migrations yet (the
-  // SQLite-flavored template migration was removed when swapping to Postgres).
-  // Issue #6 introduces the real migration set and we'll switch to
-  // `migrate deploy` then.
-  execSync("pnpm prisma db push --skip-generate --accept-data-loss", {
+  // Apply committed migrations to the test DB. Idempotent — pending
+  // migrations apply once, subsequent runs are no-ops.
+  execSync("pnpm prisma migrate deploy", {
     env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
     stdio: "inherit",
   });
