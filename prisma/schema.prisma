@@ -3,8 +3,20 @@
 // Datasource: PostgreSQL (Neon in production; local Postgres in dev; docker
 // compose Postgres for integration tests). The Shopify React Router 7 template
 // ships with SQLite by default; ADR 0006 and the PRD §"Code organization"
-// pin DropShelf to PostgreSQL. Full domain schema lands in issue #6 — this
-// file holds only the template's Session model for now.
+// pin DropShelf to PostgreSQL.
+//
+// Full domain schema sourced from docs/data-model.md. Money is stored as
+// integer cents throughout (no Decimal, no float). Every mutable table has
+// createdAt + updatedAt; append-only tables (CreditTransaction, AuditLog,
+// EmailLog) have createdAt only.
+//
+// CreditTransaction append-only invariant: enforced at the application layer
+// in the Credit Ledger module (issue #8). This schema documents the rule via
+// the absence of updatedAt and via Prisma client extensions wired in #8 that
+// reject UPDATE/DELETE on this table. DB-level enforcement (REVOKE on the app
+// role) is intentionally deferred — the test substrate runs as the postgres
+// superuser and would bypass any role-based grant, and Neon role management
+// is environment-specific. Rationale recorded in the issue #6 PR.
 
 generator client {
   provider = "prisma-client-js"
@@ -12,25 +24,324 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url = env("DATABASE_URL")
+  url      = env("DATABASE_URL")
 }
 
+// ============================================================
+// Shopify session storage (template-owned)
+// ============================================================
+
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?
-  expires       DateTime?
-  accessToken   String
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
+}
+
+// ============================================================
+// Shop & subscription
+// ============================================================
+
+model Shop {
+  id            String @id @default(cuid())
+  shopifyDomain String @unique
+  shopifyShopId String @unique
+
+  // Cached balance, materialized from CreditTransaction sum. Written
+  // transactionally with every ledger insert by the Credit Ledger module (#8).
+  creditBalanceCache Int @default(0)
+
+  // Brand canvas (Settings surface)
+  brandCanvasHex   String?
+  brandCanvasR2Key String?
+
+  // Subscription state mirror; source of truth is Shopify Billing API.
+  subscriptionStatus    SubscriptionStatus @default(NONE)
+  shopifySubscriptionId String?
+  planTier              PlanTier?
+  trialEndsAt           DateTime?
+  currentPeriodEnd      DateTime?
+  cappedAmountCents     Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  drops              Drop[]
+  creditTransactions CreditTransaction[]
+  colorReferences    ColorReference[]
+}
+
+enum SubscriptionStatus {
+  NONE
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+enum PlanTier {
+  STARTER
+  GROWTH
+  SCALE
+}
+
+// ============================================================
+// Credit ledger (append-only)
+// ============================================================
+
+model CreditTransaction {
+  id     String @id @default(cuid())
+  shopId String
+  shop   Shop   @relation(fields: [shopId], references: [id])
+
+  delta    Int
+  reason   CreditReason
+  dropId   String?
+  assetId  String?
+  metadata Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([shopId, createdAt])
+}
+
+enum CreditReason {
+  WELCOME_GRANT
+  PLAN_GRANT
+  OVERAGE_GRANT
+  BG_REMOVAL_DEBIT
+  REFUND
+  EXPIRATION
+}
+
+// ============================================================
+// Drop & assets
+// ============================================================
+
+model Drop {
+  id     String @id @default(cuid())
+  shopId String
+  shop   Shop   @relation(fields: [shopId], references: [id])
+
+  state DropState @default(DRAFT)
+  name  String?
+
+  createdByStaffId    String?
+  lastEditedByStaffId String?
+
+  // Captured at scope-lock; never refreshed mid-drop.
+  // Shape: [{ productId, variantId, productTitle, color, size, position }, ...]
+  variantSnapshot Json?
+
+  // Shopify Product GIDs locked into this drop.
+  scopedProductIds String[] @default([])
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+
+  assets   Asset[]
+  bindings Binding[]
+
+  @@index([shopId, state])
+}
+
+enum DropState {
+  DRAFT
+  SCOPED
+  UPLOADING
+  PROCESSING
+  COMPLETED
+  ARCHIVED
+}
+
+model Asset {
+  id     String @id @default(cuid())
+  dropId String
+  drop   Drop   @relation(fields: [dropId], references: [id])
+
+  r2KeyRaw         String
+  r2KeyProcessed   String?
+  originalFilename String
+  sizeBytes        Int
+  mimeType         String
+
+  pipelineStatus AssetPipelineStatus @default(PENDING_UPLOAD)
+  failureReason  String?
+
+  // Per-asset actual cost accrued through the pipeline. Used by the daily
+  // reconciliation alert (cost vs revenue) — see docs/data-model.md.
+  costCents Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  binding Binding?
+
+  @@index([dropId, pipelineStatus])
+}
+
+enum AssetPipelineStatus {
+  PENDING_UPLOAD
+  UPLOADED
+  BG_REMOVING
+  BG_REMOVED
+  CLASSIFYING
+  CLASSIFIED
+  BINDING_TO_SHOPIFY
+  BOUND
+  FAILED
+  REJECTED
+}
+
+model Binding {
+  id      String @id @default(cuid())
+  assetId String @unique
+  asset   Asset  @relation(fields: [assetId], references: [id])
+  dropId  String
+  drop    Drop   @relation(fields: [dropId], references: [id])
+
+  proposedProductShopifyId String?
+  proposedVariantShopifyId String?
+  proposedRole             BindingRole?
+  proposedColor            String?
+  confidence               Float?
+
+  finalProductShopifyId String?
+  finalVariantShopifyId String?
+  finalRole             BindingRole?
+
+  reviewState       BindingReviewState @default(AUTO_BOUND)
+  reviewedAt        DateTime?
+  reviewedByStaffId String?
+
+  altText String?
+
+  shopifyMediaId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([dropId, reviewState])
+}
+
+enum BindingRole {
+  HERO
+  GALLERY
+}
+
+enum BindingReviewState {
+  AUTO_BOUND
+  PENDING_REVIEW
+  ACCEPTED
+  CORRECTED
+  REJECTED
+}
+
+// ============================================================
+// Color references (ADR 0002)
+// ============================================================
+
+model ColorReference {
+  id     String @id @default(cuid())
+  shopId String
+  shop   Shop   @relation(fields: [shopId], references: [id])
+
+  productShopifyId String
+  colorLabel       String
+  hex              String?
+  swatchR2Key      String?
+  source           ColorReferenceSource
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([shopId, productShopifyId, colorLabel])
+}
+
+enum ColorReferenceSource {
+  MERCHANT_HEX
+  MERCHANT_SWATCH_UPLOAD
+  MERCHANT_EYEDROPPER
+  AUTO_FROM_CONFIRMED_BINDING
+}
+
+// ============================================================
+// Feature flags
+// ============================================================
+
+model FeatureFlag {
+  id                String   @id @default(cuid())
+  key               String   @unique
+  defaultEnabled    Boolean  @default(false)
+  enabledForShops   String[] @default([])
+  enabledPercentage Int      @default(0)
+  description       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ============================================================
+// Audit log (append-only, non-financial)
+// ============================================================
+
+model AuditLog {
+  id         String  @id @default(cuid())
+  shopId     String
+  staffId    String?
+  action     String
+  targetType String?
+  targetId   String?
+  metadata   Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([shopId, action, createdAt])
+}
+
+// ============================================================
+// Email log (append-only, diagnostic)
+// ============================================================
+//
+// docs/data-model.md does not specify EmailLog's columns. This shape is the
+// minimum needed to satisfy the PRD's "per-send EmailLog row for diagnostic"
+// requirement: identify the send (shop + template + recipient), record the
+// outcome (status + provider message id), capture failure detail, and allow
+// arbitrary template-render context via metadata. Documented as an
+// interpretation in the issue #6 PR.
+
+model EmailLog {
+  id                String      @id @default(cuid())
+  shopId            String
+  template          String
+  recipientEmail    String
+  status            EmailStatus @default(QUEUED)
+  providerMessageId String?
+  errorMessage      String?
+  metadata          Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([shopId, template, createdAt])
+}
+
+enum EmailStatus {
+  QUEUED
+  SENT
+  FAILED
 }
