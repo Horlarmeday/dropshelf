@@ -44,20 +44,21 @@ function binding(
   return { id, reviewState };
 }
 
-function ctx(overrides: Partial<DropTransitionContext> = {}): DropTransitionContext {
-  return {
-    now: new Date("2026-01-31T00:00:00.000Z"),
-    assets: [],
-    bindings: [],
-    ...overrides,
-  };
-}
-
 function drop(overrides: Partial<DropLike> = {}): DropLike {
   return {
     id: "drop_1",
     state: "DRAFT",
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+    ...overrides,
+  };
+}
+
+function ctx(overrides: Partial<DropTransitionContext> = {}): DropTransitionContext {
+  return {
+    now: new Date("2026-01-31T00:00:00.000Z"),
+    drop: drop(),
+    assets: [],
+    bindings: [],
     ...overrides,
   };
 }
@@ -105,7 +106,13 @@ describe("canTransition — Drop machine", () => {
     it("COMPLETED → ARCHIVED at exactly 30 days of inactivity (boundary inclusive)", () => {
       const updatedAt = new Date("2026-01-01T00:00:00.000Z");
       const now = new Date(updatedAt.getTime() + THIRTY_DAYS_MS);
-      expect(canTransition("COMPLETED", "ARCHIVED", ctx({ now }))).toBe(true);
+      expect(
+        canTransition(
+          "COMPLETED",
+          "ARCHIVED",
+          ctx({ now, drop: drop({ state: "COMPLETED", updatedAt }) }),
+        ),
+      ).toBe(true);
     });
   });
 
@@ -145,7 +152,13 @@ describe("canTransition — Drop machine", () => {
     it("COMPLETED → ARCHIVED at 29d 23h 59m 59s (just under boundary)", () => {
       const updatedAt = new Date("2026-01-01T00:00:00.000Z");
       const now = new Date(updatedAt.getTime() + THIRTY_DAYS_MS - 1000);
-      expect(canTransition("COMPLETED", "ARCHIVED", ctx({ now }))).toBe(false);
+      expect(
+        canTransition(
+          "COMPLETED",
+          "ARCHIVED",
+          ctx({ now, drop: drop({ state: "COMPLETED", updatedAt }) }),
+        ),
+      ).toBe(false);
     });
   });
 

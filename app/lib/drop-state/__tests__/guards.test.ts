@@ -25,22 +25,23 @@ function binding(
   return { id, reviewState };
 }
 
-function ctx(
-  overrides: Partial<DropTransitionContext> = {},
-): DropTransitionContext {
-  return {
-    now: new Date("2026-01-31T00:00:00.000Z"),
-    assets: [],
-    bindings: [],
-    ...overrides,
-  };
-}
-
 function drop(overrides: Partial<DropLike> = {}): DropLike {
   return {
     id: "drop_1",
     state: "DRAFT",
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+    ...overrides,
+  };
+}
+
+function ctx(
+  overrides: Partial<DropTransitionContext> = {},
+): DropTransitionContext {
+  return {
+    now: new Date("2026-01-31T00:00:00.000Z"),
+    drop: drop(),
+    assets: [],
+    bindings: [],
     ...overrides,
   };
 }
@@ -69,11 +70,21 @@ describe("guards — Drop machine", () => {
       ).toBe(true);
     });
 
-    it("transition throws IllegalTransitionError when assets is empty", () => {
+    it("transition throws IllegalTransitionError when assets is empty (PROCESS_REQUESTED)", () => {
       expect(() =>
         transition(
           drop({ state: "UPLOADING" }),
           { kind: "PROCESS_REQUESTED" },
+          ctx({ assets: [] }),
+        ),
+      ).toThrowError(IllegalTransitionError);
+    });
+
+    it("transition throws IllegalTransitionError when assets is empty (ALL_UPLOADS_DONE)", () => {
+      expect(() =>
+        transition(
+          drop({ state: "UPLOADING" }),
+          { kind: "ALL_UPLOADS_DONE" },
           ctx({ assets: [] }),
         ),
       ).toThrowError(IllegalTransitionError);
@@ -205,6 +216,7 @@ describe("guards — Drop machine", () => {
 
   describe("COMPLETED → ARCHIVED 30-day inactivity guard", () => {
     const updatedAt = new Date("2026-01-01T00:00:00.000Z");
+    const completed = (): DropLike => drop({ state: "COMPLETED", updatedAt });
 
     it("rejects at 29d 23h 59m 59s after updatedAt", () => {
       const now = new Date(updatedAt.getTime() + THIRTY_DAYS_MS - 1000);
@@ -212,7 +224,7 @@ describe("guards — Drop machine", () => {
         canTransition(
           "COMPLETED",
           "ARCHIVED",
-          ctx({ now }),
+          ctx({ now, drop: completed() }),
         ),
       ).toBe(false);
     });
@@ -223,7 +235,7 @@ describe("guards — Drop machine", () => {
         canTransition(
           "COMPLETED",
           "ARCHIVED",
-          ctx({ now }),
+          ctx({ now, drop: completed() }),
         ),
       ).toBe(true);
     });
@@ -234,25 +246,29 @@ describe("guards — Drop machine", () => {
         canTransition(
           "COMPLETED",
           "ARCHIVED",
-          ctx({ now }),
+          ctx({ now, drop: completed() }),
         ),
       ).toBe(true);
     });
 
     it("merchantInitiated=true bypasses the time guard at day 0", () => {
-      const d = drop({ state: "COMPLETED", updatedAt });
+      const d = completed();
       const now = updatedAt;
       expect(() =>
-        transition(d, { kind: "ARCHIVE", merchantInitiated: true }, ctx({ now })),
+        transition(
+          d,
+          { kind: "ARCHIVE", merchantInitiated: true },
+          ctx({ now, drop: d }),
+        ),
       ).not.toThrow();
     });
 
     it("transition throws when too early without merchantInitiated", () => {
-      const d = drop({ state: "COMPLETED", updatedAt });
+      const d = completed();
       const now = new Date(updatedAt.getTime() + THIRTY_DAYS_MS - 1000);
-      expect(() => transition(d, { kind: "ARCHIVE" }, ctx({ now }))).toThrowError(
-        IllegalTransitionError,
-      );
+      expect(() =>
+        transition(d, { kind: "ARCHIVE" }, ctx({ now, drop: d })),
+      ).toThrowError(IllegalTransitionError);
     });
   });
 });

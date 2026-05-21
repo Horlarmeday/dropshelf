@@ -36,20 +36,21 @@ function binding(
   return { id, reviewState };
 }
 
-function ctx(overrides: Partial<DropTransitionContext> = {}): DropTransitionContext {
-  return {
-    now: new Date("2026-01-31T00:00:00.000Z"),
-    assets: [],
-    bindings: [],
-    ...overrides,
-  };
-}
-
 function drop(overrides: Partial<DropLike> = {}): DropLike {
   return {
     id: "drop_1",
     state: "DRAFT",
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+    ...overrides,
+  };
+}
+
+function ctx(overrides: Partial<DropTransitionContext> = {}): DropTransitionContext {
+  return {
+    now: new Date("2026-01-31T00:00:00.000Z"),
+    drop: drop(),
+    assets: [],
+    bindings: [],
     ...overrides,
   };
 }
