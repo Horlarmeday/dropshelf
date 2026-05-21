@@ -36,9 +36,12 @@ describe("PrismaCreditTransactionRepository (integration)", () => {
   });
 
   beforeEach(async () => {
-    // Order matters: CreditTransaction references Shop.
-    await prisma.creditTransaction.deleteMany({});
-    await prisma.shop.deleteMany({});
+    // TRUNCATE CASCADE — clears every shop-scoped table at once so a stale
+    // Drop / Asset / Binding row from a previous test run can't block the
+    // Shop deletion via FK.
+    await prisma.$executeRawUnsafe(
+      'TRUNCATE TABLE "Binding", "Asset", "Drop", "CreditTransaction", "ColorReference", "Shop" RESTART IDENTITY CASCADE',
+    );
   });
 
   it("applyTransaction writes both the row and the cache atomically", async () => {

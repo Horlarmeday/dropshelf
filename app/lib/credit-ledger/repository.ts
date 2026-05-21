@@ -132,35 +132,25 @@ type ExtendedPrismaClient = ReturnType<typeof extendPrismaForAppendOnly>;
 // Append-only is documented in prisma/schema.prisma lines 14-19 as an
 // application-layer guard; this is its implementation.
 function extendPrismaForAppendOnly(client: PrismaClient) {
+  // Prisma `$extends.query` interceptors must call `query(args)` or return a
+  // result. Returning early without calling `query` silently no-ops the
+  // operation. To enforce append-only we throw before `query` runs.
+  const reject =
+    (op: string) =>
+    async (): Promise<never> => {
+      throw new Error(
+        `CreditTransaction is append-only — ${op} is not permitted`,
+      );
+    };
   return client.$extends({
     name: "credit-ledger/append-only",
     query: {
       creditTransaction: {
-        async update() {
-          throw new Error(
-            "CreditTransaction is append-only — update is not permitted",
-          );
-        },
-        async updateMany() {
-          throw new Error(
-            "CreditTransaction is append-only — updateMany is not permitted",
-          );
-        },
-        async upsert() {
-          throw new Error(
-            "CreditTransaction is append-only — upsert is not permitted",
-          );
-        },
-        async delete() {
-          throw new Error(
-            "CreditTransaction is append-only — delete is not permitted",
-          );
-        },
-        async deleteMany() {
-          throw new Error(
-            "CreditTransaction is append-only — deleteMany is not permitted",
-          );
-        },
+        update: reject("update"),
+        updateMany: reject("updateMany"),
+        upsert: reject("upsert"),
+        delete: reject("delete"),
+        deleteMany: reject("deleteMany"),
       },
     },
   });
@@ -173,13 +163,12 @@ export class PrismaCreditTransactionRepository
 {
   // Public so integration tests can verify the extension rejects mutations.
   readonly client: ExtendedPrismaClient;
+  private readonly base: PrismaClient;
   private readonly tx: PrismaTransactionClient | null;
 
-  constructor(client: PrismaClient | ExtendedPrismaClient, tx?: PrismaTransactionClient) {
-    // If a raw PrismaClient is passed, wrap it. If already extended, accept as-is.
-    this.client = isExtended(client)
-      ? client
-      : extendPrismaForAppendOnly(client as PrismaClient);
+  constructor(client: PrismaClient, tx?: PrismaTransactionClient) {
+    this.base = client;
+    this.client = extendPrismaForAppendOnly(client);
     this.tx = tx ?? null;
   }
 
@@ -246,25 +235,14 @@ export class PrismaCreditTransactionRepository
       // and the surprising savepoint semantics that come with it.
       return fn(this);
     }
-    return this.client.$transaction(async (tx) => {
+    return this.base.$transaction(async (tx) => {
       const txRepo = new PrismaCreditTransactionRepository(
-        this.client,
+        this.base,
         tx as PrismaTransactionClient,
       );
       return fn(txRepo);
     });
   }
-}
-
-function isExtended(client: unknown): client is ExtendedPrismaClient {
-  return (
-    typeof client === "object" &&
-    client !== null &&
-    "$extends" in client &&
-    // An extended client has `$extends` but also a name field on the result.
-    // Cheaper: inspect for the proxy marker.
-    "_extensions" in (client as Record<string, unknown>)
-  );
 }
 
 function toRow(row: {
