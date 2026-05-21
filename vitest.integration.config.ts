@@ -19,6 +19,9 @@ export default defineConfig({
     globals: false,
     passWithNoTests: true,
     globalSetup: ["./app/lib/test/integration-setup.ts"],
+    // Per-worker hook: load .env into process.env before specs are evaluated,
+    // so env-driven modules (e.g. app/lib/r2/config.ts) see their vars.
+    setupFiles: ["./app/lib/test/load-env.ts"],
     // Integration tests share Postgres + Redis state per worker; isolate by
     // running serially. We'll revisit concurrency once the schema lands (#6).
     fileParallelism: false,

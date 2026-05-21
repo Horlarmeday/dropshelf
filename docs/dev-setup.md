@@ -40,6 +40,8 @@ Edit `.env`:
   these in on first run via `shopify.app.toml`.
 - `AI_PROVIDER=mock` — leave as `mock`. Live providers (BG removal, VLM,
   safety) land in issues #14 and #15.
+- `R2_*` — Cloudflare R2 credentials for the assets bucket (issue #5). See
+  [R2 storage](#r2-storage-cloudflare-issue-5) below.
 
 ## 4. Apply the Prisma schema
 
@@ -173,6 +175,148 @@ flyctl deploy --config fly.worker.toml --app dropshelf-worker --remote-only
 - **503** with `{ ok: false, postgres: "fail", error: "..." }` otherwise.
 
 Redis is reported as `skipped` until issue #7 wires the BullMQ client.
+
+## R2 storage (Cloudflare, issue #5)
+
+DropShelf stores raw and processed photo assets in a Cloudflare R2 bucket. The
+browser PUTs directly to R2 via presigned URLs; AI providers and Shopify CDN
+pull directly via signed GET URLs. Bytes never traverse the Fly web/worker
+processes.
+
+### Buckets
+
+| Env | Bucket name | Notes |
+|---|---|---|
+| Dev / Local | `dropshelf-assets-dev` (or your own) | One per developer, or share `dropshelf-assets-test` for quick smokes. |
+| Integration tests | `dropshelf-assets-test` | Permissive CORS (`AllowedOrigins: ["*"]`) so the harness can PUT from Node. |
+| Production | `dropshelf-assets-prod` | CORS locked to `https://app.dropshelf.app` + the active Shopify CLI tunnel domain. |
+
+`R2_BUCKET` selects which one the app talks to.
+
+### Required env vars
+
+All five live exclusively in `app/lib/r2/config.ts` and must never be read
+anywhere else (CI grep enforces this):
+
+| Var | Source |
+|---|---|
+| `R2_ACCOUNT_ID` | Cloudflare → R2 overview |
+| `R2_ACCESS_KEY_ID` | Cloudflare → R2 → Manage API Tokens |
+| `R2_SECRET_ACCESS_KEY` | (paired with the access key) |
+| `R2_BUCKET` | Bucket name for this environment |
+| `R2_ENDPOINT` | Optional; defaults to `https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com` |
+
+The API token must grant **Object Read & Write** on the target bucket (Put,
+Get, Delete, List). The PRD's reference to "R2 versioning enabled" is
+intentionally **not** an SDK-asserted check — R2 does not support S3-style
+`GetBucketVersioning`; Cloudflare provides its own platform-level backup
+mechanism instead. This is documented as a known R2/S3 deviation in
+`app/lib/r2/__tests__/storage.integration.test.ts`.
+
+### Object key scheme
+
+Keys follow `docs/data-model.md` exactly:
+
+```
+shops/{shopId}/drops/{dropId}/raw/{assetId}.{ext}
+shops/{shopId}/drops/{dropId}/processed/{assetId}.{ext}
+```
+
+`shopId` and `dropId` are the cuid PKs from the `Shop` and `Drop` tables.
+`ext` is derived from the asset's `mimeType` (`jpg` or `png`).
+
+### CORS — test bucket
+
+The integration tests perform real PUTs from Node. Apply this rule via the
+Cloudflare dashboard or `aws s3api put-bucket-cors`:
+
+```json
+[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+### CORS — production bucket
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://app.dropshelf.app"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["Content-Type", "Content-Length"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Add additional origins for active Shopify CLI tunnel domains during dev.
+
+### Presigned-URL contract (server)
+
+- **PUT TTL:** 5 minutes, bound to the declared `Content-Type` and
+  `Content-Length`. R2 rejects PUTs whose headers don't match the signed
+  values — this is the server-side mime/size enforcement.
+- **Max object size:** 50 MB (PRD §"Pre-Launch Security"). Enforced both
+  pre-sign (rejected before signing) and at the bucket layer via the signed
+  `Content-Length`.
+- **Supported MIME types:** `image/jpeg`, `image/png`. Other types are
+  rejected with HTTP 415 by `/app/api/uploads/presign`.
+- **GET TTL:** default 1 hour. Data export (#28) overrides to 24 hours.
+
+### Manual smoke test
+
+```bash
+# Mint a presigned URL and PUT a fixture file.
+node --import tsx <<'EOF'
+import "dotenv/config";
+import { mintUploadUrl, signGet } from "./app/lib/r2/storage";
+import { readFileSync } from "node:fs";
+
+const body = readFileSync("./fixtures/sample.jpg");
+const { presignedPutUrl, r2Key } = await mintUploadUrl({
+  shopId: "shop_smoke",
+  dropId: "drop_smoke",
+  assetId: "asset_" + Date.now(),
+  contentType: "image/jpeg",
+  sizeBytes: body.byteLength,
+});
+const put = await fetch(presignedPutUrl, {
+  method: "PUT",
+  headers: { "Content-Type": "image/jpeg", "Content-Length": String(body.byteLength) },
+  body,
+});
+console.log("PUT", put.status, "→", r2Key);
+
+const getUrl = await signGet(r2Key, { ttlSeconds: 60 });
+const get = await fetch(getUrl);
+console.log("GET", get.status, "bytes:", (await get.arrayBuffer()).byteLength);
+EOF
+```
+
+### Production HITL items
+
+A human must:
+
+1. Create `dropshelf-assets-prod` via the Cloudflare dashboard.
+2. Apply the production CORS rule above.
+3. Generate a scoped API token (Object Read & Write) and store the values in
+   Fly secrets on both `dropshelf-web` and `dropshelf-worker`:
+
+   ```bash
+   flyctl secrets set --app dropshelf-web \
+     R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... \
+     R2_BUCKET=dropshelf-assets-prod
+   flyctl secrets set --app dropshelf-worker \
+     R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... \
+     R2_BUCKET=dropshelf-assets-prod
+   ```
 
 ## What's deferred to later issues
 
