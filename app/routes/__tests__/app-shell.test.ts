@@ -21,6 +21,26 @@ vi.mock("../../shopify.server", () => ({
   },
 }));
 
+// Mock db.server so this stays a unit test. The /app loader now upserts a
+// Shop row and consults requireActiveSubscription; integration coverage for
+// that flow lives in the requireActiveSubscription integration suite.
+vi.mock("../../db.server", () => ({
+  default: {
+    shop: {
+      upsert: vi.fn(async () => ({
+        id: "shop-1",
+        shopifyDomain: "example.myshopify.com",
+        subscriptionStatus: "ACTIVE",
+      })),
+      findUniqueOrThrow: vi.fn(async () => ({
+        id: "shop-1",
+        shopifyDomain: "example.myshopify.com",
+        subscriptionStatus: "ACTIVE",
+      })),
+    },
+  },
+}));
+
 const buildRequest = (path: string) =>
   new Request(`https://example.myshopify.com${path}`);
 
@@ -47,6 +67,7 @@ describe("app shell loader", () => {
     expect(result).toEqual({
       apiKey: "test-api-key",
       shopDomain: "example.myshopify.com",
+      skipTrialBanner: null,
     });
   });
 

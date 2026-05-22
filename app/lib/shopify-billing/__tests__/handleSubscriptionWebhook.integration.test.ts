@@ -41,7 +41,6 @@ describe("handleSubscriptionWebhook (integration)", () => {
     },
   ): SubscriptionWebhookPayload {
     return {
-      shopifySubscriptionId: overrides.shopifySubscriptionId,
       status: "ACTIVE",
       currentPeriodEnd: new Date("2026-06-22T00:00:00Z"),
       ...overrides,
