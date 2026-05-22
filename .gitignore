@@ -35,3 +35,6 @@ yarn.lock
 
 # Added by code-review-graph
 .code-review-graph/
+
+# Test coverage reports
+/coverage/
