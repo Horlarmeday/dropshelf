@@ -1,7 +1,14 @@
+import { useRouteLoaderData } from "react-router";
 import { useTranslation } from "react-i18next";
 
 // Auth boundary is the parent layout (`app/routes/app.tsx`). Child loaders
 // do not re-call `authenticate.admin` — see app._index.tsx for the why.
+//
+// The Skip-trial banner is a placeholder. Replaced by #20:
+// the full Drops list UI replaces this view; the banner moves into the empty
+// state composition there.
+
+import type { loader as appLoader } from "./app";
 
 export const loader = async () => {
   return null;
@@ -9,6 +16,8 @@ export const loader = async () => {
 
 export default function DropsIndex() {
   const { t } = useTranslation();
+  const parent = useRouteLoaderData<typeof appLoader>("routes/app");
+  const banner = parent?.skipTrialBanner ?? null;
 
   return (
     <s-page heading={t("drops.header.title")}>
@@ -19,6 +28,22 @@ export default function DropsIndex() {
       >
         {t("drops.header.newDrop")}
       </s-button>
+
+      {banner !== null ? (
+        <s-banner tone="info">
+          <s-paragraph>
+            {t("billing.skipTrial.banner", {
+              tier: banner.tier,
+              price: banner.priceLabel,
+            })}
+          </s-paragraph>
+          <form method="post" action="/app/subscription/skip-trial">
+            <s-button type="submit" variant="primary">
+              {t("billing.skipTrial.cta")}
+            </s-button>
+          </form>
+        </s-banner>
+      ) : null}
 
       <s-section accessibilityLabel="Empty state section">
         <s-grid gap="base" justifyItems="center" paddingBlock="large-400">
