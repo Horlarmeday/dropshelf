@@ -4,9 +4,13 @@
 // mirrors the resulting subscription onto the Shop row. The merchant is then
 // redirected to `confirmationUrl` for Shopify-side approval.
 //
-// `cappedAmountCents` = monthlyPriceCents + 5000 × overageRateCents. Picked so
-// that a worst-case 5000-photo overage month never bumps the merchant's
-// usage cap. Documented in the PR.
+// `cappedAmountCents` = monthlyPriceCents + (2 × monthlyCreditAllotment) ×
+// overageRateCents per tier. Sized so a merchant can triple their plan's
+// normal usage in a single month before hitting Shopify's cap and being
+// prompted to approve a raise — the bump is then handled proactively by the
+// APP_SUBSCRIPTIONS_APPROACHING_CAPPED_AMOUNT webhook (#27). Picked deliberately
+// modest to avoid install-time sticker shock; sized at the top-decile real
+// month, not the worst-case-nobody-plans-for. Documented in the PR.
 
 import type { PrismaClient } from "@prisma/client";
 
@@ -15,7 +19,7 @@ import type { ShopifyBillingClient } from "./billingClient";
 import { getPlan } from "../pricing/plans";
 import type { PlanTier } from "../pricing/types";
 
-const OVERAGE_HEADROOM_PHOTOS = 5000;
+const OVERAGE_HEADROOM_MULTIPLIER = 2;
 
 export interface CreateSubscriptionInput {
   readonly shopId: string;
@@ -48,7 +52,10 @@ export async function createSubscription(
 
   const plan = getPlan(input.planTier);
   const cappedAmountCents =
-    plan.monthlyPriceCents + OVERAGE_HEADROOM_PHOTOS * plan.overageRateCents;
+    plan.monthlyPriceCents +
+    OVERAGE_HEADROOM_MULTIPLIER *
+      plan.monthlyCreditAllotment *
+      plan.overageRateCents;
   const name = `DropShelf ${input.planTier.charAt(0)}${input.planTier
     .slice(1)
     .toLowerCase()}`;

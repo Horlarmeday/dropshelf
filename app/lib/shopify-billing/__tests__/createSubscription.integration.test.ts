@@ -60,9 +60,11 @@ describe("createSubscription (integration)", () => {
     expect(call!.returnUrl).toBe(
       "https://example.myshopify.com/app/onboarding/return",
     );
-    // cappedAmount = monthlyPriceCents + 5000 × overageRateCents.
+    // cappedAmount = monthlyPriceCents + (2 × allotment) × overageRateCents.
     const starter = getPlan("STARTER");
-    const expectedCap = starter.monthlyPriceCents + 5000 * starter.overageRateCents;
+    const expectedCap =
+      starter.monthlyPriceCents +
+      2 * starter.monthlyCreditAllotment * starter.overageRateCents;
     expect(call!.cappedAmountCents).toBe(expectedCap);
     expect(call!.lineItems[0]!.plan.appRecurringPricingDetails.price.amount).toBe(
       starter.monthlyPriceCents / 100,
@@ -95,7 +97,9 @@ describe("createSubscription (integration)", () => {
     });
     expect(res.confirmationUrl).toMatch(/^https:\/\/shopify\.example\/confirm\//);
     const growth = getPlan("GROWTH");
-    const expectedCap = growth.monthlyPriceCents + 5000 * growth.overageRateCents;
+    const expectedCap =
+      growth.monthlyPriceCents +
+      2 * growth.monthlyCreditAllotment * growth.overageRateCents;
     const call = billingClient.calls.subscriptionCreate[0]!;
     expect(call.name).toBe("DropShelf Growth");
     expect(call.cappedAmountCents).toBe(expectedCap);
@@ -119,7 +123,9 @@ describe("createSubscription (integration)", () => {
       now: new Date("2026-05-22T00:00:00Z"),
     });
     const scale = getPlan("SCALE");
-    const expectedCap = scale.monthlyPriceCents + 5000 * scale.overageRateCents;
+    const expectedCap =
+      scale.monthlyPriceCents +
+      2 * scale.monthlyCreditAllotment * scale.overageRateCents;
     const call = billingClient.calls.subscriptionCreate[0]!;
     expect(call.name).toBe("DropShelf Scale");
     expect(call.cappedAmountCents).toBe(expectedCap);
