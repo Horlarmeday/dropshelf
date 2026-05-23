@@ -14,7 +14,6 @@ import { PrismaClient } from "@prisma/client";
 
 import {
   clientForShop,
-  MissingShopAuthError,
   THROTTLE_SAFETY_MARGIN,
   type ShopifyTransport,
   type ShopifyTransportRequest,
