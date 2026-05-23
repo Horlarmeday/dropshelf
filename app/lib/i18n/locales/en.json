@@ -14,6 +14,32 @@
       "value": "Turn your photo dump into a finished catalog in minutes.",
       "cta": "Run your first Drop",
       "howItWorks": "How DropShelf works"
+    },
+    "wizard": {
+      "saveAndExit": "Save and exit",
+      "steps": {
+        "scope": "Scope",
+        "upload": "Upload",
+        "processing": "Processing",
+        "review": "Review",
+        "summary": "Summary"
+      }
+    },
+    "scope": {
+      "title": "Pick the products in this Drop",
+      "subtitle": "Lock the variant set the matching pipeline will bind your photos to.",
+      "addProducts": "Add products",
+      "confirmScope": "Confirm scope",
+      "empty": "No products picked yet. Click Add products to choose from your catalog.",
+      "lockedBanner": "Scope is locked.",
+      "errorEmptyPick": "Pick at least one product before confirming scope.",
+      "errorConflictTitle": "Some products are already in another Drop",
+      "errorConflictRow": "{{productGid}} is held by Drop {{dropName}} ({{dropState}})",
+      "variantCount_one": "{{count}} variant",
+      "variantCount_other": "{{count}} variants",
+      "missingColorRefs_one": "Missing color ref ({{count}})",
+      "missingColorRefs_other": "Missing color refs ({{count}})",
+      "remove": "Remove"
     }
   },
   "settings": {
