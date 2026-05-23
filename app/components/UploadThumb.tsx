@@ -1,7 +1,8 @@
 // UploadThumb — per-photo thumbnail in the upload grid (issue #12).
 //
-// Renders a thumbnail from a local blob URL (URL.createObjectURL), with a
-// status badge overlay: uploading progress, done check, or failed retry.
+// Renders a thumbnail from a local blob URL via <s-thumbnail>, with a
+// status badge stacked beneath: uploading progress, done check, or
+// failed retry. Zero custom CSS — 100% Polaris Web Components.
 //
 // The component revokes the blob URL on unmount for memory hygiene.
 
@@ -52,40 +53,13 @@ export function UploadThumb({ file, onRetry }: UploadThumbProps) {
   })();
 
   return (
-    <div
-      style={{
-        position: "relative",
-        width: 64,
-        height: 64,
-        borderRadius: "var(--p-border-radius-1)",
-        overflow: "hidden",
-        border: "1px solid var(--p-color-border-subdued)",
-        background: "var(--p-color-bg-subdued)",
-      }}
-    >
-      <img
+    <s-stack direction="block" gap="small">
+      <s-thumbnail
         src={objectUrl}
         alt={file.file.name}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-        }}
+        size="small"
       />
-      <div
-        style={{
-          position: "absolute",
-          bottom: 0,
-          left: 0,
-          right: 0,
-          display: "flex",
-          justifyContent: "center",
-          padding: "var(--p-space-05)",
-          background: "rgba(0, 0, 0, 0.5)",
-        }}
-      >
-        {statusBadge}
-      </div>
-    </div>
+      {statusBadge}
+    </s-stack>
   );
 }

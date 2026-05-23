@@ -150,23 +150,13 @@ export default function DropUploadPage() {
     [controller],
   );
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      if (e.dataTransfer.files) {
-        handleFiles(e.dataTransfer.files);
+  const handleDropZone = useCallback(
+    (e: Event) => {
+      const target = e.target as HTMLInputElement;
+      if (target.files && target.files.length > 0) {
+        handleFiles(target.files);
+        target.value = "";
       }
-    },
-    [handleFiles],
-  );
-
-  const handleFileInput = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const input = e.target;
-      if (input.files) {
-        handleFiles(input.files);
-      }
-      input.value = "";
     },
     [handleFiles],
   );
@@ -208,47 +198,16 @@ export default function DropUploadPage() {
         dropState={data.drop.state as import("@prisma/client").DropState}
       />
 
-      <div
-        style={{
-          border: "2px dashed var(--p-color-border-subdued)",
-          borderRadius: "var(--p-border-radius-2)",
-          padding: hasFiles ? "var(--p-space-4)" : "var(--p-space-12)",
-          textAlign: "center",
-        }}
-        onDrop={handleDrop}
-        onDragOver={(e) => e.preventDefault()}
-      >
-        <input
-          type="file"
-          accept="image/jpeg,image/png"
-          multiple
-          style={{ display: "none" }}
-          id="upload-file-input"
-          onChange={handleFileInput}
-        />
-        <label
-          htmlFor="upload-file-input"
-          style={{ cursor: "pointer", display: "block" }}
-        >
-          {hasFiles
+      <s-drop-zone
+        accept="image/jpeg,image/png"
+        multiple
+        label={
+          hasFiles
             ? t("drops.upload.dropMore")
-            : (
-              <>
-                <s-text color="subdued">
-                  {t("drops.upload.dropHere")}
-                </s-text>
-                <br />
-                <s-text color="subdued">
-                  {t("drops.upload.orClick")}
-                </s-text>
-                <br />
-                <s-text color="subdued">
-                  {t("drops.upload.formats")}
-                </s-text>
-              </>
-            )}
-        </label>
-      </div>
+            : `${t("drops.upload.dropHere")}. ${t("drops.upload.orClick")}. ${t("drops.upload.formats")}`
+        }
+        onChange={handleDropZone}
+      />
 
       {hasFiles && (
         <>
@@ -282,7 +241,6 @@ export default function DropUploadPage() {
           <s-button
             variant="primary"
             disabled={!canProcess}
-            loading={processing}
             onClick={handleProcess}
           >
             {t("drops.upload.processN", { count: readyCount })}
