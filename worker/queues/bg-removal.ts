@@ -22,6 +22,8 @@ const PAST_BG_REMOVAL: ReadonlyArray<AssetPipelineStatus> = [
   "CLASSIFIED",
   "BINDING_TO_SHOPIFY",
   "BOUND",
+  "REJECTED",
+  "FAILED",
 ];
 
 export async function bgRemovalProcessor(
@@ -42,20 +44,19 @@ export async function bgRemovalProcessor(
       select: { id: true, brandCanvasHex: true, brandCanvasR2Key: true },
     });
 
-    // Idempotent no-op if already past BG_REMOVAL.
     const status = asset.pipelineStatus as AssetPipelineStatus;
+
+    // Idempotent no-op if already past BG_REMOVAL or terminated.
     if (PAST_BG_REMOVAL.includes(status)) {
       return { assetId };
     }
 
     // Validate and persist the BG_REMOVAL_STARTED transition.
-    // If already BG_REMOVING (retry re-entry), skip the status write.
     if (status !== "BG_REMOVING") {
+      const nextStatus = transitionAsset(asset, { kind: "BG_REMOVAL_STARTED" });
       await prisma.asset.update({
         where: { id: assetId },
-        data: {
-          pipelineStatus: transitionAsset(asset, { kind: "BG_REMOVAL_STARTED" }),
-        },
+        data: { pipelineStatus: nextStatus },
       });
     }
 
@@ -77,11 +78,15 @@ export async function bgRemovalProcessor(
       safetyCost = safetyResult.costCents;
 
       if (!safetyResult.allowed) {
+        const rejectedStatus = transitionAsset(
+          { id: assetId, pipelineStatus: "BG_REMOVING" },
+          { kind: "SAFETY_REJECTED" },
+        );
         await prisma.$transaction(async (tx) => {
           await tx.asset.update({
             where: { id: assetId },
             data: {
-              pipelineStatus: "REJECTED",
+              pipelineStatus: rejectedStatus,
               failureReason: safetyResult.reason ?? "safety_rejected",
               costCents: { increment: safetyCost },
             },
@@ -101,11 +106,32 @@ export async function bgRemovalProcessor(
         return { assetId };
       }
     } catch {
-      await prisma.asset.update({
-        where: { id: assetId },
-        data: { costCents: { increment: safetyCost } },
+      const failedStatus = transitionAsset(
+        { id: assetId, pipelineStatus: "BG_REMOVING" },
+        { kind: "PERMANENT_FAILURE" },
+      );
+      await prisma.$transaction(async (tx) => {
+        await tx.asset.update({
+          where: { id: assetId },
+          data: {
+            pipelineStatus: failedStatus,
+            failureReason: "safety_classification_failed",
+            costCents: { increment: safetyCost },
+          },
+        });
+        await maybeCompleteDrop(tx, dropId);
       });
-      throw new Error("safety_classification_failed");
+
+      emit({
+        type: "asset.failed",
+        shopId,
+        dropId,
+        assetId,
+        attempt: job.attemptsMade,
+        payload: { stage: "safety", reason: "safety_classification_failed" },
+      });
+
+      throw new UnrecoverableError("safety_classification_failed");
     }
 
     // Resolve BrandCanvas.
@@ -122,15 +148,19 @@ export async function bgRemovalProcessor(
       const isRetryable =
         err instanceof Error &&
         "statusCode" in err &&
-        typeof err.statusCode === "number" &&
-        err.statusCode >= 500;
+        typeof (err as { statusCode: unknown }).statusCode === "number" &&
+        (err as { statusCode: number }).statusCode >= 500;
 
       if (!isRetryable) {
+        const failedStatus = transitionAsset(
+          { id: assetId, pipelineStatus: "BG_REMOVING" },
+          { kind: "PERMANENT_FAILURE" },
+        );
         await prisma.$transaction(async (tx) => {
           await tx.asset.update({
             where: { id: assetId },
             data: {
-              pipelineStatus: "FAILED",
+              pipelineStatus: failedStatus,
               failureReason: err instanceof Error ? err.message : "bg_removal_failed",
               costCents: { increment: safetyCost },
             },
@@ -144,10 +174,7 @@ export async function bgRemovalProcessor(
           dropId,
           assetId,
           attempt: job.attemptsMade,
-          payload: {
-            stage: "bg-removal",
-            reason: err instanceof Error ? err.message : "unknown",
-          },
+          payload: { stage: "bg-removal", reason: err instanceof Error ? err.message : "unknown" },
         });
 
         throw new UnrecoverableError(
@@ -161,7 +188,6 @@ export async function bgRemovalProcessor(
     let capExceeded = false;
 
     await prisma.$transaction(async (tx) => {
-      // Re-read asset status inside the transaction for idempotency anchor.
       const fresh = await tx.asset.findUniqueOrThrow({
         where: { id: assetId },
         select: { pipelineStatus: true },
@@ -172,19 +198,15 @@ export async function bgRemovalProcessor(
           fresh.pipelineStatus as (typeof PAST_BG_REMOVAL)[number],
         )
       ) {
-        // Already past BG_REMOVED — retry replayed a successful run. Just
-        // ensure processed key is persisted if somehow missing.
         await tx.asset.update({
           where: { id: assetId },
           data: {
             r2KeyProcessed: bgResult.processedR2Key,
-            costCents: { increment: bgResult.costCents + safetyCost },
           },
         });
         return;
       }
 
-      // Check credit balance before debiting.
       const shopRow = await tx.shop.findUniqueOrThrow({
         where: { id: shopId },
         select: { creditBalanceCache: true },
@@ -204,7 +226,6 @@ export async function bgRemovalProcessor(
         return;
       }
 
-      // Create the debit row.
       await tx.creditTransaction.create({
         data: {
           shopId,
@@ -215,7 +236,6 @@ export async function bgRemovalProcessor(
         },
       });
 
-      // Recompute balance from the ledger truth.
       const allRows = await tx.creditTransaction.findMany({
         where: { shopId },
         select: { delta: true },
@@ -256,7 +276,6 @@ export async function bgRemovalProcessor(
       attempt: job.attemptsMade,
     });
 
-    // Step 4: Enqueue the classify stage.
     await enqueueClassify(
       {
         assetId,

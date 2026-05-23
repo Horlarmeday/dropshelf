@@ -66,11 +66,6 @@ async function setupPipelineEnv(): Promise<{
     data: { shopId: shop.id, delta: 100, reason: "WELCOME_GRANT" },
   });
 
-    // Seed credit transactions so the balance cache matches ledger truth.
-    await prisma.creditTransaction.create({
-      data: { shopId: shop.id, delta: 100, reason: "WELCOME_GRANT" },
-    });
-
   const productShopifyId = `gid://shopify/Product/${uniq()}`;
   const variantShopifyId = `gid://shopify/ProductVariant/${uniq()}`;
   const drop = await makeDrop(prisma, shop.id, {

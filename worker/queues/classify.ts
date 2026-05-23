@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import type { Job } from "bullmq";
+import { UnrecoverableError } from "bullmq";
 
 import { transitionAsset } from "../../app/lib/drop-state/index";
 import type { AssetPipelineStatus } from "../../app/lib/drop-state/index";
@@ -10,6 +11,7 @@ import { enqueueBindShopify } from "../queues/index";
 import type { ClassifyJobData } from "../queues/index";
 import { emit } from "../lib/events";
 import { runWithJobLogger } from "../lib/jobLogger";
+import { maybeCompleteDrop } from "../lib/maybeCompleteDrop";
 
 const prisma = new PrismaClient();
 
@@ -39,17 +41,37 @@ export async function classifyProcessor(
       },
     });
 
-    // Idempotent no-op if already past.
-    if (
-      PAST_CLASSIFY.includes(
-        asset.pipelineStatus as (typeof PAST_CLASSIFY)[number],
-      )
-    ) {
+    const status = asset.pipelineStatus as AssetPipelineStatus;
+
+    // Idempotent no-op if already past classify.
+    if (PAST_CLASSIFY.includes(status)) {
       return { assetId };
     }
 
-    // Re-entry from retry.
-    if (asset.pipelineStatus !== "CLASSIFYING") {
+    // Check if a Binding already exists (retry re-entry after partial success).
+    const existingBinding = await prisma.binding.findUnique({
+      where: { assetId },
+      select: { id: true, reviewState: true },
+    });
+    if (existingBinding) {
+      // If a Binding exists, the classify work is done. Enqueue bind if AUTO_BOUND.
+      if (existingBinding.reviewState === "AUTO_BOUND") {
+        await enqueueBindShopify(
+          {
+            assetId,
+            cutoutR2Key: asset.r2KeyProcessed ?? job.data.cutoutR2Key,
+            shopId,
+            productVariantId: "unknown",
+            dropId,
+          },
+          { jobId: `${assetId}--bind` },
+        );
+      }
+      return { assetId };
+    }
+
+    // Validate and persist the CLASSIFY_STARTED transition.
+    if (status !== "CLASSIFYING") {
       const nextStatus = transitionAsset(asset, { kind: "CLASSIFY_STARTED" });
       await prisma.asset.update({
         where: { id: assetId },
@@ -108,11 +130,48 @@ export async function classifyProcessor(
       }));
 
     const vlmAdapter = await getVlmAdapter();
-    const vlmResult = await vlmAdapter.classifyVariant({
-      imageUrl: processedUrl,
-      variantTargets,
-      colorReferences,
-    });
+    let vlmResult;
+    try {
+      vlmResult = await vlmAdapter.classifyVariant({
+        imageUrl: processedUrl,
+        variantTargets,
+        colorReferences,
+      });
+    } catch (err: unknown) {
+      const isRetryable =
+        err instanceof Error &&
+        "statusCode" in err &&
+        typeof (err as { statusCode: unknown }).statusCode === "number" &&
+        (err as { statusCode: number }).statusCode >= 500;
+
+      if (!isRetryable) {
+        const failedStatus = transitionAsset(asset, { kind: "PERMANENT_FAILURE" });
+        await prisma.$transaction(async (tx) => {
+          await tx.asset.update({
+            where: { id: assetId },
+            data: {
+              pipelineStatus: failedStatus,
+              failureReason: err instanceof Error ? err.message : "vlm_classification_failed",
+            },
+          });
+          await maybeCompleteDrop(tx, dropId);
+        });
+
+        emit({
+          type: "asset.failed",
+          shopId,
+          dropId,
+          assetId,
+          attempt: job.attemptsMade,
+          payload: { stage: "classify", reason: err instanceof Error ? err.message : "unknown" },
+        });
+
+        throw new UnrecoverableError(
+          err instanceof Error ? err.message : "vlm_classification_failed",
+        );
+      }
+      throw err;
+    }
 
     const reviewState =
       vlmResult.confidence >= VLM_AUTO_BIND_CONFIDENCE
@@ -138,11 +197,7 @@ export async function classifyProcessor(
         },
       });
 
-      const classifiedStatus = transitionAsset(
-        { id: assetId, pipelineStatus: "CLASSIFYING" },
-        { kind: "CLASSIFY_DONE" },
-      );
-
+      const classifiedStatus = transitionAsset(asset, { kind: "CLASSIFY_DONE" });
       await tx.asset.update({
         where: { id: assetId },
         data: {
@@ -150,6 +205,8 @@ export async function classifyProcessor(
           costCents: { increment: vlmResult.costCents },
         },
       });
+
+      await maybeCompleteDrop(tx, dropId);
     });
 
     emit({
@@ -158,10 +215,7 @@ export async function classifyProcessor(
       dropId,
       assetId,
       attempt: job.attemptsMade,
-      payload: {
-        reviewState,
-        confidence: vlmResult.confidence,
-      },
+      payload: { reviewState, confidence: vlmResult.confidence },
     });
 
     // AUTO_BOUND → enqueue bind-shopify. PENDING_REVIEW → stop (deferred to #18).
