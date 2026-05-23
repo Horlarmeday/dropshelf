@@ -1,4 +1,4 @@
-import type { ShopifyBindAdapter, BindInput } from "../types.js";
+import type { ShopifyBindAdapter, BindInput } from "../types";
 
 interface BindErrorConfig {
   error: Error;

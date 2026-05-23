@@ -1,4 +1,4 @@
-import type { BgRemovalAdapter, BrandCanvas } from "../types.js";
+import type { BgRemovalAdapter, BrandCanvas } from "../types";
 
 interface BgRemovalErrorConfig {
   error: Error;

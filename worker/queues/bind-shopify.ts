@@ -2,12 +2,12 @@ import { PrismaClient } from "@prisma/client";
 import type { Job } from "bullmq";
 import { UnrecoverableError } from "bullmq";
 
-import { transitionAsset } from "../../app/lib/drop-state/index.js";
-import type { BindShopifyJobData } from "../queues/index.js";
-import { getShopifyBindAdapter } from "../../app/lib/ai/index.js";
-import { emit } from "../lib/events.js";
-import { runWithJobLogger } from "../lib/jobLogger.js";
-import { maybeCompleteDrop } from "../lib/maybeCompleteDrop.js";
+import { transitionAsset } from "../../app/lib/drop-state/index";
+import type { BindShopifyJobData } from "../queues/index";
+import { getShopifyBindAdapter } from "../../app/lib/ai/index";
+import { emit } from "../lib/events";
+import { runWithJobLogger } from "../lib/jobLogger";
+import { maybeCompleteDrop } from "../lib/maybeCompleteDrop";
 
 const prisma = new PrismaClient();
 

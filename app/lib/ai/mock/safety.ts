@@ -1,4 +1,4 @@
-import type { SafetyAdapter } from "../types.js";
+import type { SafetyAdapter } from "../types";
 
 interface SafetyVerdict {
   allowed: boolean;

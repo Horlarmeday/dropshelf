@@ -1,4 +1,4 @@
-import type { VlmAdapter, VlmInput } from "../types.js";
+import type { VlmAdapter, VlmInput } from "../types";
 
 interface VlmResponseOverride {
   productShopifyId?: string;

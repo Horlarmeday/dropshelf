@@ -6,11 +6,11 @@ import {
   CLASSIFY_QUEUE,
   OPS_QUEUE,
   type QueueName,
-} from "../../app/lib/queues.js";
-import { bgRemovalProcessor } from "./bg-removal.js";
-import { bindShopifyProcessor } from "./bind-shopify.js";
-import { classifyProcessor } from "./classify.js";
-import { opsProcessor } from "./ops.js";
+} from "../../app/lib/queues";
+import { bgRemovalProcessor } from "./bg-removal";
+import { bindShopifyProcessor } from "./bind-shopify";
+import { classifyProcessor } from "./classify";
+import { opsProcessor } from "./ops";
 
 // Worker-side registry: maps each queue name to the processor `worker/index.ts`
 // should boot a BullMQ Worker against. Re-exports the shared types and helpers
@@ -32,14 +32,14 @@ export {
   getQueue,
   resolveConcurrency,
   resolveRetryPolicy,
-} from "../../app/lib/queues.js";
+} from "../../app/lib/queues";
 export type {
   BgRemovalJobData,
   BindShopifyJobData,
   ClassifyJobData,
   OpsJobData,
   QueueName,
-} from "../../app/lib/queues.js";
+} from "../../app/lib/queues";
 
 export const QUEUE_PROCESSORS: Record<QueueName, Processor> = {
   [BG_REMOVAL_QUEUE]: bgRemovalProcessor as Processor,

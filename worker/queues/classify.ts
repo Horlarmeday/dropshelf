@@ -1,15 +1,15 @@
 import { PrismaClient } from "@prisma/client";
 import type { Job } from "bullmq";
 
-import { transitionAsset } from "../../app/lib/drop-state/index.js";
-import type { AssetPipelineStatus } from "../../app/lib/drop-state/index.js";
-import { signGet } from "../../app/lib/r2/storage.js";
-import { getVlmAdapter } from "../../app/lib/ai/index.js";
-import { VLM_AUTO_BIND_CONFIDENCE } from "../../app/lib/ai/thresholds.js";
-import { enqueueBindShopify } from "../queues/index.js";
-import type { ClassifyJobData } from "../queues/index.js";
-import { emit } from "../lib/events.js";
-import { runWithJobLogger } from "../lib/jobLogger.js";
+import { transitionAsset } from "../../app/lib/drop-state/index";
+import type { AssetPipelineStatus } from "../../app/lib/drop-state/index";
+import { signGet } from "../../app/lib/r2/storage";
+import { getVlmAdapter } from "../../app/lib/ai/index";
+import { VLM_AUTO_BIND_CONFIDENCE } from "../../app/lib/ai/thresholds";
+import { enqueueBindShopify } from "../queues/index";
+import type { ClassifyJobData } from "../queues/index";
+import { emit } from "../lib/events";
+import { runWithJobLogger } from "../lib/jobLogger";
 
 const prisma = new PrismaClient();
 

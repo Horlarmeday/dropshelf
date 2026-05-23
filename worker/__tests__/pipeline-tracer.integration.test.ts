@@ -4,16 +4,16 @@ import { PrismaClient } from "@prisma/client";
 import type { AssetPipelineStatus } from "@prisma/client";
 import { Queue, QueueEvents, Worker, type Job } from "bullmq";
 
-import { buildRedisConnection, QUEUE_NAMES, closeAll } from "../queues/index.js";
+import { buildRedisConnection, QUEUE_NAMES, closeAll } from "../queues/index";
 import type {
   BgRemovalJobData,
   ClassifyJobData,
   BindShopifyJobData,
-} from "../queues/index.js";
-import { bgRemovalProcessor } from "../queues/bg-removal.js";
-import { classifyProcessor } from "../queues/classify.js";
-import { bindShopifyProcessor } from "../queues/bind-shopify.js";
-import { makeShop, makeDrop } from "../../app/lib/test/factories.js";
+} from "../queues/index";
+import { bgRemovalProcessor } from "../queues/bg-removal";
+import { classifyProcessor } from "../queues/classify";
+import { bindShopifyProcessor } from "../queues/bind-shopify";
+import { makeShop, makeDrop } from "../../app/lib/test/factories";
 
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6380";
 
@@ -235,7 +235,7 @@ describe("pipeline tracer — low-confidence VLM", () => {
 
     assetId = await createAssetWithIdKey(prisma, dropId, shopId);
 
-    const { __setVlmResponseFor } = await import("../../app/lib/ai/mock/vlm.js");
+    const { __setVlmResponseFor } = await import("../../app/lib/ai/mock/vlm");
     __setVlmResponseFor(assetId, { confidence: 0.5 });
 
     await startWorkers(queues, workers);
@@ -280,7 +280,7 @@ describe("pipeline tracer — transient 5xx from BG-removal retries successfully
 
     assetId = await createAssetWithIdKey(prisma, dropId, shopId);
 
-    const { __setBgRemovalErrorFor } = await import("../../app/lib/ai/mock/bgRemoval.js");
+    const { __setBgRemovalErrorFor } = await import("../../app/lib/ai/mock/bgRemoval");
     __setBgRemovalErrorFor(assetId, Object.assign(new Error("Service Unavailable"), { statusCode: 503 }), 1);
 
     await startWorkers(queues, workers);
@@ -324,7 +324,7 @@ describe("pipeline tracer — persistent 4xx from BG-removal", () => {
     failedAssetId = await createAssetWithIdKey(prisma, dropId, shopId);
     goodAssetId = await createAssetWithIdKey(prisma, dropId, shopId);
 
-    const { __setBgRemovalErrorFor } = await import("../../app/lib/ai/mock/bgRemoval.js");
+    const { __setBgRemovalErrorFor } = await import("../../app/lib/ai/mock/bgRemoval");
     __setBgRemovalErrorFor(failedAssetId, Object.assign(new Error("Invalid Input"), { statusCode: 400 }), Number.POSITIVE_INFINITY);
 
     await startWorkers(queues, workers);
@@ -372,7 +372,7 @@ describe("pipeline tracer — safety classifier rejects non-apparel", () => {
 
     assetId = await createAssetWithIdKey(prisma, dropId, shopId);
 
-    const { __setSafetyVerdictFor } = await import("../../app/lib/ai/mock/safety.js");
+    const { __setSafetyVerdictFor } = await import("../../app/lib/ai/mock/safety");
     __setSafetyVerdictFor(assetId, { allowed: false, reason: "not_apparel", costCents: 0 });
 
     // Only bg-removal worker needed.
@@ -506,7 +506,7 @@ describe("pipeline tracer — Drop completion guard", () => {
     asset1Id = await createAssetWithIdKey(prisma, dropId, shopId);
     asset2Id = await createAssetWithIdKey(prisma, dropId, shopId);
 
-    const { __setVlmResponseFor } = await import("../../app/lib/ai/mock/vlm.js");
+    const { __setVlmResponseFor } = await import("../../app/lib/ai/mock/vlm");
     __setVlmResponseFor(asset2Id, { confidence: 0.5 });
 
     await startWorkers(queues, workers);

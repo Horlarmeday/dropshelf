@@ -14,8 +14,8 @@ import {
   getQueue,
   resolveConcurrency,
   resolveRetryPolicy,
-} from "../queues/index.js";
-import { runWithJobLogger } from "../lib/jobLogger.js";
+} from "../queues/index";
+import { runWithJobLogger } from "../lib/jobLogger";
 
 // Integration tests for issue #7: BullMQ + Redis per-stage queue scaffolding.
 //

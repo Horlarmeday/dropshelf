@@ -1,6 +1,6 @@
 import type { Job } from "bullmq";
 
-import type { OpsJobData } from "../../app/lib/queues.js";
+import type { OpsJobData } from "../../app/lib/queues";
 
 // Per-stage processor seam. The real ops jobs (R2 retention purge, overage
 // rollup, monthly credit reset, transactional email) land in #27 (and earlier

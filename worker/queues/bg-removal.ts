@@ -4,15 +4,15 @@ import { UnrecoverableError } from "bullmq";
 
 import {
   transitionAsset,
-} from "../../app/lib/drop-state/index.js";
-import type { AssetPipelineStatus } from "../../app/lib/drop-state/index.js";
-import { signGet } from "../../app/lib/r2/storage.js";
-import { getSafetyAdapter, getBgRemovalAdapter } from "../../app/lib/ai/index.js";
-import { enqueueClassify } from "../queues/index.js";
-import type { BgRemovalJobData } from "../queues/index.js";
-import { emit } from "../lib/events.js";
-import { runWithJobLogger } from "../lib/jobLogger.js";
-import { maybeCompleteDrop } from "../lib/maybeCompleteDrop.js";
+} from "../../app/lib/drop-state/index";
+import type { AssetPipelineStatus } from "../../app/lib/drop-state/index";
+import { signGet } from "../../app/lib/r2/storage";
+import { getSafetyAdapter, getBgRemovalAdapter } from "../../app/lib/ai/index";
+import { enqueueClassify } from "../queues/index";
+import type { BgRemovalJobData } from "../queues/index";
+import { emit } from "../lib/events";
+import { runWithJobLogger } from "../lib/jobLogger";
+import { maybeCompleteDrop } from "../lib/maybeCompleteDrop";
 
 const prisma = new PrismaClient();
 
