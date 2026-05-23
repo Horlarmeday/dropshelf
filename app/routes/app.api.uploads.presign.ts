@@ -28,7 +28,7 @@ import {
   type SupportedMimeType,
 } from "../lib/r2/storage";
 import { transition } from "../lib/drop-state";
-import type { DropLike, AssetLike, DropTransitionContext } from "../lib/drop-state";
+import type { DropLike, DropTransitionContext } from "../lib/drop-state";
 
 interface RequestedFile {
   name: string;

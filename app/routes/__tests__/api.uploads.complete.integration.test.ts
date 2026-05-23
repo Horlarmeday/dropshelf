@@ -11,7 +11,7 @@ import { PrismaClient } from "@prisma/client";
 import { Queue } from "bullmq";
 
 import { makeAsset, makeDrop, makeShop } from "../../lib/test/factories";
-import { buildRedisConnection, BG_REMOVAL_QUEUE, type BgRemovalJobData } from "../../lib/queues";
+import { buildRedisConnection, BG_REMOVAL_QUEUE } from "../../lib/queues";
 
 const authenticateAdmin = vi.hoisted(() => vi.fn());
 

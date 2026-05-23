@@ -1,0 +1,1 @@
+export const VLM_AUTO_BIND_CONFIDENCE = 0.8;

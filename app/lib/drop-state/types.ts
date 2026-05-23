@@ -107,6 +107,7 @@ export type AssetPipelineEvent =
   | { kind: "BIND_STARTED" }
   | { kind: "BIND_DONE" }
   | { kind: "MERCHANT_REJECTED" }
-  | { kind: "PERMANENT_FAILURE" };
+  | { kind: "PERMANENT_FAILURE" }
+  | { kind: "SAFETY_REJECTED" };
 
 export type AssetPipelineEventKind = AssetPipelineEvent["kind"];

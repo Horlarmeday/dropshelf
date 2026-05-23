@@ -7,8 +7,12 @@
 
 export interface PipelineEvent {
   type:
+    | "asset.bg-removal.started"
     | "asset.bg-removal.completed"
+    | "asset.safety.rejected"
+    | "asset.classify.started"
     | "asset.classify.completed"
+    | "asset.bind-shopify.started"
     | "asset.bind-shopify.completed"
     | "asset.failed";
   shopId: string;
