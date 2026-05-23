@@ -63,9 +63,9 @@ Notation:
 <s-page>
   <s-page-header>
     <s-heading>Drops</s-heading>
-    <s-button slot="primary-action" variant="primary" href="/app/drops/new/scope">
-      New Drop
-    </s-button>
+    <Form method="post" action="/app/drops/new" slot="primary-action">
+      <s-button type="submit" variant="primary">New Drop</s-button>
+    </Form>
   </s-page-header>
 
   <!-- Hidden when no in-progress drops exist -->
@@ -118,7 +118,163 @@ Notation:
 
 ---
 
-## 2. Upload Step — `/app/drops/new/upload`
+## 2. Scope Picker — `/app/drops/new/scope?dropId=<id>`
+
+The merchant's first wizard step. Picks the Products this Drop will bind photos to and freezes the variant snapshot. Once "Confirm scope" is clicked the Drop transitions `DRAFT → SCOPED` and the scope is immutable for the life of the Drop (#11).
+
+### Layout — empty (fresh draft)
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  Pick the products in this Drop                                     │  ← <s-page> heading
+├─────────────────────────────────────────────────────────────────────┤
+│  ● Scope ─── ○ Upload ─── ○ Processing ─── ○ Review ─── ○ Summary   │  ← DropWizardHeader
+│                                                  [ Save and exit ]  │
+├─────────────────────────────────────────────────────────────────────┤
+│  Lock the variant set the matching pipeline will bind your photos   │
+│  to.                                                                │
+│                                                                     │
+│                       [ + Add products ]                            │
+│                                                                     │
+│  No products picked yet. Click Add products to choose from your     │
+│  catalog.                                                           │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Layout — populated (after Resource Picker pick)
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  Pick the products in this Drop                                     │
+├─────────────────────────────────────────────────────────────────────┤
+│  ● Scope ─── ○ Upload ─── ○ Processing ─── ○ Review ─── ○ Summary   │
+│                                                  [ Save and exit ]  │
+├─────────────────────────────────────────────────────────────────────┤
+│  Lock the variant set the matching pipeline will bind your photos.  │
+│                                                                     │
+│                       [ + Add products ]                            │
+│                                                                     │
+│  ┌─────────────────────────────────────────────────────────────┐    │
+│  │ [img] Spring Tee     [ 8 variants ] [ Missing color refs (2) ]    [ Remove ] │
+│  │ [img] Linen Shirt    [ 12 variants ]                          [ Remove ] │
+│  │ [img] Knit Beanie    [ 4 variants ]  [ Missing color refs (1) ]    [ Remove ] │
+│  └─────────────────────────────────────────────────────────────┘    │
+│                                                                     │
+│                                          [ Confirm scope → ]        │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Layout — lock conflict
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  Pick the products in this Drop                                     │
+├─────────────────────────────────────────────────────────────────────┤
+│  ● Scope ─── ○ Upload ─── ○ Processing ─── ○ Review ─── ○ Summary   │
+├─────────────────────────────────────────────────────────────────────┤
+│  ⚠  Some products are already in another Drop                      │
+│    • Spring Tee is held by Drop "Q1 Restock" (SCOPED)              │
+│    • Knit Beanie is held by Drop "Winter '25" (UPLOADING)          │
+│                                                                     │
+│                       [ + Add products ]                            │
+│  (list of remaining valid picks renders below; conflicting rows    │
+│   are absent — merchant re-picks)                                  │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Layout — read-only (state ≠ DRAFT)
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  Pick the products in this Drop                                     │
+├─────────────────────────────────────────────────────────────────────┤
+│  ✓ Scope ━━ ● Upload ─── ○ Processing ─── ○ Review ─── ○ Summary    │
+├─────────────────────────────────────────────────────────────────────┤
+│  ⓘ  Scope is locked.                                                │
+│                                                                     │
+│  ┌─────────────────────────────────────────────────────────────┐    │
+│  │ [img] Spring Tee     [ 8 variants ]                         │    │
+│  │ [img] Linen Shirt    [ 12 variants ]                        │    │
+│  └─────────────────────────────────────────────────────────────┘    │
+│  (Add products and Remove affordances hidden)                       │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Component tree
+
+```html
+<s-page heading="Pick the products in this Drop">
+  <DropWizardHeader currentStep="scope" dropId={dropId} dropState={drop.state} />
+
+  <s-section>
+    <s-paragraph>Lock the variant set the matching pipeline will bind your photos to.</s-paragraph>
+  </s-section>
+
+  {isLocked && (
+    <s-banner tone="info"><s-paragraph>Scope is locked.</s-paragraph></s-banner>
+  )}
+
+  {conflict !== null && (
+    <s-banner tone="critical">
+      <s-paragraph>Some products are already in another Drop</s-paragraph>
+      <ul>
+        {conflict.conflicts.map(c => (
+          <li key={`${c.productGid}-${c.dropId}`}>
+            {c.productGid} is held by Drop {c.dropName} ({c.dropState})
+          </li>
+        ))}
+      </ul>
+    </s-banner>
+  )}
+
+  {emptyPickError && (
+    <s-banner tone="critical">
+      <s-paragraph>Pick at least one product before confirming scope.</s-paragraph>
+    </s-banner>
+  )}
+
+  <s-section>
+    <!-- App Bridge Resource Picker — Products only, multiple: true. On
+         confirm, the selected GIDs are POSTed to this route's action as
+         a JSON-encoded `productGids` form field. -->
+    <ResourcePickerButton onSelect={gids => submitScope(gids)}>
+      + Add products
+    </ResourcePickerButton>
+
+    <DropScopeList
+      dropId={drop.id}
+      dropState={drop.state}
+      products={scopedProducts}
+      snapshot={snapshot}
+      colorReferences={colorReferences}
+    />
+  </s-section>
+
+  {/* Confirm-scope CTA renders inside the Resource Picker's confirm
+      callback path; it submits the picker selection to the route action.
+      For the read-only state (drop.state !== 'DRAFT') the CTA is absent. */}
+</s-page>
+```
+
+`DropScopeList` is a thin custom component (Polaris-WC, no Polaris React per ADR 0005). Each row: thumbnail · title · variant-count badge · missing-color-ref badge (count of *distinct* missing color labels for that product — Red missing on 5 variants counts as 1, matching #19's per-color JIT capture surface) · Remove button (DRAFT only).
+
+### Behavior notes
+
+- **Add products** opens the App Bridge Resource Picker (`@shopify/app-bridge-react`) filtered to `Products`, `multiple: true`. The merchant's selection round-trips through the action handler, which calls `lockScope` and on success 302s to `/app/drops/new/upload?dropId=<id>`. The picker's *Confirm* button **is** the "Confirm scope" CTA — there is no separate button in the in-app list once the picker round-trip is wired.
+- **Lock-conflict banner** renders when the action returns 409. The picker is re-openable; conflicting GIDs are visually disabled in the picker via `selectMultiple: { ... }` filtering on the next open (browser-side detail, owned by the Resource Picker integration).
+- **Save and exit** posts to `/app/drops`. For `DRAFT`/`SCOPED` no confirmation modal is needed (nothing to lose). The mid-upload modal lives in #17.
+- **Back arrow** is not shown on the scope page — Scope is step 1.
+
+### Out of scope (covered elsewhere)
+
+- The Color Reference *capture modal* triggered when a merchant clicks the missing-color-refs badge: **#19**. This wireframe only surfaces the badge.
+- The full Drops list polish (row-click smart routing, time-saved badges): **#20**.
+- The `products/update` webhook that flags affected SCOPED drops as stale: **#24**.
+
+---
+
+## 3. Upload Step — `/app/drops/new/upload`
 
 ### Layout — empty state, then populated
 
@@ -230,7 +386,7 @@ Notation:
 
 ---
 
-## 3. Processing Screen — `/app/drops/:dropId/processing`
+## 4. Processing Screen — `/app/drops/:dropId/processing`
 
 ### Layout
 
@@ -314,7 +470,7 @@ SSE subscription happens at the page level via `useEventSource('/app/drops/:drop
 
 ---
 
-## 4. Review Queue Screen — `/app/drops/:dropId/review`
+## 5. Review Queue Screen — `/app/drops/:dropId/review`
 
 ### Layout
 
@@ -443,28 +599,49 @@ Optimistic UI: clicking Accept/Reject immediately removes the card with a fade-o
 
 ## DropWizardHeader (shared component)
 
-Persistent across the four wizard routes. Renders a step list as a clickable breadcrumb-style stepper.
+Persistent across the five wizard routes (Scope / Upload / Processing / Review / Summary). Renders a step list as a clickable breadcrumb-style stepper. The "enabled-up-to" index is derived from the Drop's current state — segments beyond it render disabled. See `app/components/DropWizardHeader.tsx` (#11).
 
 ```html
-<s-stack direction="horizontal" gap="tight" align="center">
-  <s-button variant="tertiary" onClick={goBack}>← Back</s-button>
-  <s-stack direction="horizontal" gap="tight">
-    {steps.map((s, i) => (
-      <StepSegment
-        label={s.label}
-        state={
-          i < currentIdx ? 'done' :
-          i === currentIdx ? 'active' :
-          'future'
-        }
-        href={s.canNavigateBackTo ? s.path : undefined}
-      />
-    ))}
+<s-stack direction="block" gap="small">
+  <s-stack direction="inline" gap="small" alignItems="center">
+    {STEP_ORDER.map((step, i) => {
+      const isCurrent = step === currentStep;
+      const isEnabled = i <= highestEnabledIndex(dropState);
+      return isEnabled && !isCurrent
+        ? <s-link key={step} href={hrefFor(step, dropId)}>{label(step)}</s-link>
+        : <s-text key={step}
+                  color={isCurrent ? undefined : 'subdued'}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  aria-disabled={!isEnabled ? 'true' : undefined}>
+            {label(step)}
+          </s-text>;
+    })}
   </s-stack>
+
+  {/* Inline message when the route's loader passes backBlockedReason
+      (Upload step refuses Back once any asset is UPLOADED). */}
+  {backBlockedReason && (
+    <s-banner tone="info"><s-paragraph>{backBlockedReason}</s-paragraph></s-banner>
+  )}
+
+  <Form method="post" action="/app/drops">
+    <s-button type="submit" variant="secondary">Save and exit</s-button>
+  </Form>
 </s-stack>
 ```
 
-`StepSegment` renders `● Label`, `✓ Label`, or `○ Label` with appropriate tone. Only past steps with `canNavigateBackTo` are interactive.
+Enabled-up-to per drop state:
+
+| State        | Highest enabled step |
+| ------------ | -------------------- |
+| `DRAFT`      | Scope                |
+| `SCOPED`     | Upload               |
+| `UPLOADING`  | Processing           |
+| `PROCESSING` | Review               |
+| `COMPLETED`  | Summary              |
+| `ARCHIVED`   | Summary (read-only)  |
+
+Save-and-exit posts to `/app/drops` directly for `DRAFT`/`SCOPED`. The mid-upload confirmation modal lives in #17 and replaces this form's action when an asset has begun uploading. There is no "← Back" button on the Scope step (it's step 1); for Upload and beyond, the route guards Back-navigation when assets have been uploaded (#12 enforces, this header just renders the inline message when present).
 
 ---
 
