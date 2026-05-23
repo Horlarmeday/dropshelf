@@ -43,6 +43,25 @@ Transform step in the pipeline (or Shopify CDN params) to stop merchants uploadi
 
 ---
 
+## Theme: Catalog Scope Expansion
+
+The MVP restricts Drop Scope to **draft** Shopify Products (see `CONTEXT.md` glossary, `prd-mvp.md` user stories 9 & 38, and Out-of-Scope §307). That's a deliberate safety posture — merchants finish their first Drop without ever fearing they broke their live storefront — not a technical limitation. The classification pipeline itself is product-status-agnostic.
+
+### 🟡 Active products in Drop Scope
+Allow merchants to nominate already-published Products into a Drop Scope for seasonal refreshes, rebrands, or cleaning up legacy catalog photos. Without this, merchants doing a refresh must either duplicate every active product into a draft or work outside DropShelf.
+
+**Scope:** Feature-flagged opt-in mode (per-shop via the existing `FeatureFlag` table). When enabled, the scope picker exposes a status filter; selecting active products triggers an explicit "this will change images on your live storefront" confirmation before scope-lock. Consider a stage-vs-publish toggle so new bindings land as proposed changes the merchant reviews before they go live, mirroring the Review Queue pattern.
+
+**Why not pre-MVP:**
+- User story 38 explicitly promises drafts-remain-drafts; loosening it pre-MVP breaks the promise sheet the beta cohort was pitched on.
+- The Day-90 activation metric (40% install → first completed Drop) depends on merchants trusting the tool with their first Drop. Drafts-only is the trust unlock.
+- App Store reviewers are sensitive to apps that mutate live merchant data; a clean "drafts only at MVP" narrative is the easier first review.
+- The code change is small (Resource Picker `query: "status:draft"` → status filter UI); the product surface around it (confirmation UX, microcopy, help-center articles, `products/update` webhook semantics during concurrent merchant edits) is not.
+
+**Validation signal to escalate:** Repeated requests from real paying merchants describing seasonal/rebrand workflows — not hypothetical demand.
+
+---
+
 ## Theme: Adjacent Source Types
 
 Same `AssetSource` abstraction, different payload — extends DropShelf beyond images.
