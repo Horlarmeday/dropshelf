@@ -10,6 +10,10 @@ import type { PlanConfig, PlanTier } from "./types";
 export const TRIAL_DAYS = 7;
 export const WELCOME_CREDIT_COUNT = 10;
 
+// Recommended tier surfaced on the plan picker. UI-only signal, not pricing
+// data — kept here so all tier-level metadata stays in one file.
+export const RECOMMENDED_TIER: PlanTier = "GROWTH";
+
 export const PLANS: { readonly [K in PlanTier]: PlanConfig } = {
   STARTER: {
     tier: "STARTER",

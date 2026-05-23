@@ -54,17 +54,8 @@ describe("/app/onboarding/plan-picker (integration)", () => {
   });
 
   it("loader returns the three plan tiers verbatim from getPlan(...)", async () => {
-    const shop = await makeShop(prisma);
-    authenticateAdmin.mockResolvedValueOnce({
-      session: { shop: shop.shopifyDomain },
-    });
-
     const { loader } = await import("../app.onboarding.plan-picker");
-    const data = (await loader({
-      request: new Request("https://example.com/app/onboarding/plan-picker"),
-      params: {},
-      context: {},
-    } as Parameters<typeof loader>[0])) as { plans: ReturnType<typeof getPlan>[] };
+    const data = (await loader()) as { plans: ReturnType<typeof getPlan>[] };
 
     expect(data.plans).toHaveLength(3);
     const starter = data.plans.find((p) => p.tier === "STARTER")!;
@@ -73,6 +64,12 @@ describe("/app/onboarding/plan-picker (integration)", () => {
     expect(growth).toEqual(getPlan("GROWTH"));
     const scale = data.plans.find((p) => p.tier === "SCALE")!;
     expect(scale).toEqual(getPlan("SCALE"));
+  });
+
+  it("loader does not call authenticate.admin (parent route is the auth boundary)", async () => {
+    const { loader } = await import("../app.onboarding.plan-picker");
+    await loader();
+    expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 
   it("action with tier=STARTER calls createSubscription({ withTrial:true }) and returns 302 to confirmationUrl", async () => {

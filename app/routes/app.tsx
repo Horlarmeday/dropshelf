@@ -34,6 +34,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     shopDomain: session.shop,
     db,
     currentPath: url.pathname,
+    currentSearch: url.search,
   });
 
   const skipTrialBanner =

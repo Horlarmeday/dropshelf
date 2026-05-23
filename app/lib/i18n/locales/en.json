@@ -38,8 +38,28 @@
   "onboarding": {
     "planPicker": {
       "title": "Pick a plan",
-      "subtitle": "Start with a 7-day trial. You'll get 10 welcome credits the moment you approve.",
-      "choose": "Choose {{tier}}"
+      "subtitle": "Start with a 7-day free trial on any plan. You'll get 10 welcome credits the moment you approve.",
+      "choose": "Choose {{tier}}",
+      "cta": "Start 7-day trial",
+      "mostPopular": "Most popular",
+      "includes": "Includes",
+      "perMonth": "/ month",
+      "creditsPerMonth": "{{count}} credits / month",
+      "overageRate": "${{rate}} per overage photo",
+      "tiers": {
+        "STARTER": {
+          "name": "Starter",
+          "tagline": "Best for solo merchants & side stores."
+        },
+        "GROWTH": {
+          "name": "Growth",
+          "tagline": "Best for growing shops & busy catalogs."
+        },
+        "SCALE": {
+          "name": "Scale",
+          "tagline": "Best for high-volume catalogs & agencies."
+        }
+      }
     },
     "reactivate": {
       "title": "Reactivate your subscription",

@@ -12,6 +12,11 @@
 // currentPath skips the redirect if it matches the would-be destination —
 // otherwise the plan-picker loader would 302 → /app/onboarding/plan-picker in
 // a loop.
+//
+// currentSearch must be the original request URL's `?...` string so the 302
+// preserves Shopify's session-token params (embedded, host, id_token, shop).
+// Without these the follow-up GET reaches the new route without a session
+// token and the SDK bounces to /auth/login.
 
 import type { PrismaClient, Shop, SubscriptionStatus } from "@prisma/client";
 
@@ -19,6 +24,7 @@ export interface RequireActiveSubscriptionInput {
   readonly shopDomain: string;
   readonly db: PrismaClient;
   readonly currentPath?: string;
+  readonly currentSearch?: string;
 }
 
 export interface RequireActiveSubscriptionOk {
@@ -51,9 +57,10 @@ export async function requireActiveSubscription(
 
   const destination = destinationFor(shop.subscriptionStatus);
   if (destination !== null && destination !== input.currentPath) {
+    const location = `${destination}${input.currentSearch ?? ""}`;
     throw new Response(null, {
       status: 302,
-      headers: { Location: destination },
+      headers: { Location: location },
     });
   }
 

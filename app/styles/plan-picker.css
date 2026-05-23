@@ -1,0 +1,56 @@
+/* Plan-picker route — narrow, documented exception to ADR 0005.
+ *
+ * Polaris Web Components (@shopify/polaris-types@1.0.7) ship a fixed
+ * typography scale with no `size` prop on `s-heading`/`s-text`. Three things
+ * the shopify-style pricing-card pattern needs and Polaris cannot give us:
+ *   1. Marketing-sized price typography.
+ *   2. Baseline-aligned inline price + " / month" suffix.
+ *   3. Equal card heights with the Includes block bottom-anchored.
+ *
+ * All selectors are prefixed `.dropshelf-plan-*` so this file cannot leak
+ * outside the plan picker. We also stretch the route's `<s-section>` cards
+ * to fill their grid row — Polaris sections size to content by default and
+ * `s-grid` does not propagate stretch. The selector below scopes the rule
+ * to sections that contain our card wrapper, so it cannot affect other
+ * sections on the page.
+ */
+
+s-section:has(.dropshelf-plan-card__stack) {
+  block-size: 100%;
+}
+
+.dropshelf-plan-card__stack {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+
+.dropshelf-plan-card__stack > s-stack {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.dropshelf-plan-card__heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.dropshelf-plan-price {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+
+.dropshelf-plan-price__amount {
+  font-size: 2.5rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.dropshelf-plan-card__includes {
+  margin-block-start: auto;
+}

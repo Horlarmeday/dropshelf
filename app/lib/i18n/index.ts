@@ -27,7 +27,14 @@ if (!i18n.isInitialized) {
       escapeValue: false,
     },
     returnNull: false,
+    react: {
+      useSuspense: false,
+    },
   });
 }
+
+// Vite HMR re-runs this module when en.json changes but does not re-run init(),
+// so the singleton keeps the stale bundle. Re-bind on every evaluation.
+i18n.addResourceBundle("en", defaultNS, en, true, true);
 
 export default i18n;

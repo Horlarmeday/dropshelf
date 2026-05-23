@@ -124,4 +124,26 @@ describe("requireActiveSubscription (integration)", () => {
       shop: { subscriptionStatus: "CANCELLED" },
     });
   });
+
+  it("preserves currentSearch on the redirect Location so session-token params survive", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "NONE" });
+    const search = "?embedded=1&host=abc&id_token=xyz&shop=dropshelf-ai.myshopify.com";
+    let thrown: Response | null = null;
+    try {
+      await requireActiveSubscription({
+        shopDomain: shop.shopifyDomain,
+        db: prisma,
+        currentPath: "/app",
+        currentSearch: search,
+      });
+    } catch (err) {
+      if (err instanceof Response) thrown = err;
+      else throw err;
+    }
+    expect(thrown).not.toBeNull();
+    expect(thrown!.status).toBe(302);
+    expect(thrown!.headers.get("Location")).toBe(
+      `/app/onboarding/plan-picker${search}`,
+    );
+  });
 });
