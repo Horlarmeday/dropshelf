@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { Queue, QueueEvents, Worker, type Job } from "bullmq";
 
-import { buildRedisConnection, QUEUE_NAMES } from "../queues/index.js";
+import { buildRedisConnection, QUEUE_NAMES, closeAll } from "../queues/index.js";
 import type {
   BgRemovalJobData,
   ClassifyJobData,
@@ -15,19 +15,7 @@ import { classifyProcessor } from "../queues/classify.js";
 import { bindShopifyProcessor } from "../queues/bind-shopify.js";
 import { makeShop, makeDrop, makeAsset } from "../../app/lib/test/factories.js";
 
-// Extended job data — the handler implementations will extend the official
-// types in app/lib/queues.ts. Until then, the test passes the extra fields
-// the handlers will consume (dropId, shopId) and the no-op processors ignore them.
-interface PipelineBgRemovalJobData extends BgRemovalJobData {
-  dropId?: string;
-  shopId?: string;
-}
-
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6380";
-
-function makePrefix(): string {
-  return `dropshelf-test-${randomUUID()}`;
-}
 
 async function pollUntil(
   prisma: PrismaClient,
@@ -54,7 +42,6 @@ async function pollUntil(
 
 describe("pipeline tracer — happy path", () => {
   const prisma = new PrismaClient();
-  const prefix = makePrefix();
   let shopId = "";
   let dropId = "";
   let assetId = "";
@@ -62,9 +49,18 @@ describe("pipeline tracer — happy path", () => {
   let variantShopifyId = "";
   const workers: Worker[] = [];
   const queues: Queue[] = [];
+  let originalRedisUrl: string | undefined;
 
   beforeAll(async () => {
+    // Point Redis at the test instance so handler-internal enqueue calls
+    // (enqueueClassify, enqueueBindShopify) land on the correct Redis.
+    originalRedisUrl = process.env.REDIS_URL;
+    process.env.REDIS_URL = TEST_REDIS_URL;
     process.env.AI_PROVIDER = "mock";
+
+    // Clear cached queue singletons so handler-internal enqueue calls
+    // connect to the test Redis instance.
+    await closeAll();
 
     const shop = await makeShop(prisma, {
       brandCanvasHex: "#4A90D9",
@@ -104,7 +100,6 @@ describe("pipeline tracer — happy path", () => {
 
     for (const name of QUEUE_NAMES) {
       const queue = new Queue(name, {
-        prefix,
         connection: buildRedisConnection(TEST_REDIS_URL),
       });
       queues.push(queue);
@@ -114,7 +109,7 @@ describe("pipeline tracer — happy path", () => {
     const bgWorker = new Worker(
       "bg-removal",
       (job: Job<BgRemovalJobData>) => bgRemovalProcessor(job),
-      { prefix, connection: buildRedisConnection(TEST_REDIS_URL), concurrency: 1 },
+      { connection: buildRedisConnection(TEST_REDIS_URL), concurrency: 1 },
     );
     await bgWorker.waitUntilReady();
     workers.push(bgWorker);
@@ -122,7 +117,7 @@ describe("pipeline tracer — happy path", () => {
     const classifyWorker = new Worker(
       "classify",
       (job: Job<ClassifyJobData>) => classifyProcessor(job),
-      { prefix, connection: buildRedisConnection(TEST_REDIS_URL), concurrency: 1 },
+      { connection: buildRedisConnection(TEST_REDIS_URL), concurrency: 1 },
     );
     await classifyWorker.waitUntilReady();
     workers.push(classifyWorker);
@@ -130,7 +125,7 @@ describe("pipeline tracer — happy path", () => {
     const bindWorker = new Worker(
       "bind-shopify",
       (job: Job<BindShopifyJobData>) => bindShopifyProcessor(job),
-      { prefix, connection: buildRedisConnection(TEST_REDIS_URL), concurrency: 1 },
+      { connection: buildRedisConnection(TEST_REDIS_URL), concurrency: 1 },
     );
     await bindWorker.waitUntilReady();
     workers.push(bindWorker);
@@ -150,12 +145,16 @@ describe("pipeline tracer — happy path", () => {
     await prisma.creditTransaction.deleteMany({ where: { shopId } }).catch(() => {});
     await prisma.shop.deleteMany({ where: { id: shopId } }).catch(() => {});
     await prisma.$disconnect();
+    if (originalRedisUrl === undefined) {
+      delete process.env.REDIS_URL;
+    } else {
+      process.env.REDIS_URL = originalRedisUrl;
+    }
   });
 
   it("walks an asset from UPLOADED to BOUND end-to-end with mocked AI", async () => {
-    const bgQueue = queues.find((q) => q.name === "bg-removal") as Queue<PipelineBgRemovalJobData>;
+    const bgQueue = queues.find((q) => q.name === "bg-removal") as Queue<BgRemovalJobData>;
     const bgEvents = new QueueEvents("bg-removal", {
-      prefix,
       connection: buildRedisConnection(TEST_REDIS_URL),
     });
     await bgEvents.waitUntilReady();
@@ -165,7 +164,7 @@ describe("pipeline tracer — happy path", () => {
       sourceR2Key: `shops/${shopId}/drops/${dropId}/raw/test-photo.jpg`,
       dropId,
       shopId,
-    } as PipelineBgRemovalJobData);
+    });
 
     const finalAsset = await pollUntil(
       prisma,

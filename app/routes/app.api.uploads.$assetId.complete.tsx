@@ -90,7 +90,7 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<R
   // that multiple completion pings produce at most one queue entry. The
   // worker (#15) will pick this up and process it.
   await enqueueBgRemoval(
-    { assetId: asset.id, sourceR2Key },
+    { assetId: asset.id, sourceR2Key, dropId: asset.dropId, shopId: shop.id },
     { jobId: asset.id },
   );
 

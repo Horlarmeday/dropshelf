@@ -34,11 +34,15 @@ export function buildRedisConnection(override?: string): IORedis {
 export interface BgRemovalJobData {
   assetId: string;
   sourceR2Key: string;
+  dropId: string;
+  shopId: string;
 }
 
 export interface ClassifyJobData {
   assetId: string;
   cutoutR2Key: string;
+  dropId: string;
+  shopId: string;
 }
 
 export interface BindShopifyJobData {
@@ -46,6 +50,7 @@ export interface BindShopifyJobData {
   cutoutR2Key: string;
   shopId: string;
   productVariantId: string;
+  dropId: string;
 }
 
 export type OpsJobData =
