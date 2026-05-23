@@ -47,6 +47,7 @@ export class MockShopifyBindAdapter implements ShopifyBindAdapter {
 }
 
 function extractAssetId(key: string): string | null {
-  const match = key.match(/\/([a-z0-9]+)\.[a-z]+$/i);
+  const pathOnly = key.split("?")[0];
+  const match = pathOnly.match(/\/([a-z0-9]+)\.[a-z]+$/i);
   return match ? match[1] : null;
 }

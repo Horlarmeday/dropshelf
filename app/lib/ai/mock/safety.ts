@@ -25,10 +25,10 @@ export class MockSafetyAdapter implements SafetyAdapter {
       throw new Error("MockSafetyAdapter: imageUrl must be a non-empty string");
     }
 
-    // Override per asset — the assetId is embedded in the URL path.
-    // Walk the overrides map; if any override key appears in the URL, use it.
+    // Extract asset ID from URL path (strip query params for signed URLs).
+    const pathOnly = imageUrl.split("?")[0];
     for (const [assetId, verdict] of overrides) {
-      if (imageUrl.includes(assetId)) {
+      if (pathOnly.includes(assetId)) {
         return { ...verdict };
       }
     }

@@ -68,6 +68,7 @@ export class MockVlmAdapter implements VlmAdapter {
 }
 
 function extractAssetId(url: string): string | null {
-  const match = url.match(/\/([a-z0-9]+)\.[a-z]+$/i);
+  const pathOnly = url.split("?")[0];
+  const match = pathOnly.match(/\/([a-z0-9]+)\.[a-z]+$/i);
   return match ? match[1] : null;
 }
