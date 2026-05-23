@@ -1,12 +1,13 @@
-import { useRouteLoaderData } from "react-router";
+import { Form, useRouteLoaderData } from "react-router";
 import { useTranslation } from "react-i18next";
 
 // Auth boundary is the parent layout (`app/routes/app.tsx`). Child loaders
 // do not re-call `authenticate.admin` — see app._index.tsx for the why.
 //
-// The Skip-trial banner is a placeholder. Replaced by #20:
-// the full Drops list UI replaces this view; the banner moves into the empty
-// state composition there.
+// The Skip-trial banner is a placeholder. Replaced by #20: the full Drops
+// list UI (paginated rows, smart routing on click, time-saved badge)
+// replaces this view; the skip-trial banner moves into the empty-state
+// composition there.
 
 import type { loader as appLoader } from "./app";
 
@@ -21,13 +22,11 @@ export default function DropsIndex() {
 
   return (
     <s-page heading={t("drops.header.title")}>
-      <s-button
-        slot="primary-action"
-        variant="primary"
-        href="/app/drops/new"
-      >
-        {t("drops.header.newDrop")}
-      </s-button>
+      <Form method="post" action="/app/drops/new" slot="primary-action">
+        <s-button type="submit" variant="primary">
+          {t("drops.header.newDrop")}
+        </s-button>
+      </Form>
 
       {banner !== null ? (
         <s-banner tone="info">
@@ -70,10 +69,11 @@ export default function DropsIndex() {
                 {" "}
                 {t("drops.empty.howItWorks")}
               </s-button>
-              <s-button slot="primary-action" href="/app/drops/new">
-                {" "}
-                {t("drops.empty.cta")}
-              </s-button>
+              <Form method="post" action="/app/drops/new" slot="primary-action">
+                <s-button type="submit" variant="primary">
+                  {t("drops.empty.cta")}
+                </s-button>
+              </Form>
             </s-button-group>
           </s-grid>
         </s-grid>
