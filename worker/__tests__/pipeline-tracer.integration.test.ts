@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
+import type { AssetPipelineStatus } from "@prisma/client";
 import { Queue, QueueEvents, Worker, type Job } from "bullmq";
 
 import { buildRedisConnection, QUEUE_NAMES, closeAll } from "../queues/index.js";
@@ -13,7 +13,7 @@ import type {
 import { bgRemovalProcessor } from "../queues/bg-removal.js";
 import { classifyProcessor } from "../queues/classify.js";
 import { bindShopifyProcessor } from "../queues/bind-shopify.js";
-import { makeShop, makeDrop, makeAsset } from "../../app/lib/test/factories.js";
+import { makeShop, makeDrop } from "../../app/lib/test/factories.js";
 
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6380";
 
@@ -88,7 +88,7 @@ async function createAssetWithIdKey(
   prisma: PrismaClient,
   dropId: string,
   shopId: string,
-  pipelineStatus = "UPLOADED",
+  pipelineStatus: AssetPipelineStatus = "UPLOADED",
 ): Promise<string> {
   const tag = uniq();
   const asset = await prisma.asset.create({

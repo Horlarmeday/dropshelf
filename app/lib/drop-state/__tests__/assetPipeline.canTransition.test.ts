@@ -25,6 +25,7 @@ const LEGAL_EDGES: ReadonlyArray<readonly [AssetPipelineStatus, AssetPipelineSta
   ["UPLOADED", "BG_REMOVING"],
   ["BG_REMOVING", "BG_REMOVED"],
   ["BG_REMOVING", "FAILED"],
+  ["BG_REMOVING", "REJECTED"],
   ["BG_REMOVED", "CLASSIFYING"],
   ["BG_REMOVED", "FAILED"],
   ["CLASSIFYING", "CLASSIFIED"],
@@ -101,12 +102,9 @@ describe("canTransitionAsset", () => {
   });
 
   describe("MERCHANT_REJECTED only legal from CLASSIFIED", () => {
-    // The event maps to the edge CLASSIFIED -> REJECTED. The matrix already
-    // covers each illegal pair; these explicit cases document the rule.
     it.each([
       "PENDING_UPLOAD",
       "UPLOADED",
-      "BG_REMOVING",
       "BG_REMOVED",
       "CLASSIFYING",
       "BINDING_TO_SHOPIFY",
