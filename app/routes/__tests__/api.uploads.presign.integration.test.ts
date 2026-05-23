@@ -79,6 +79,7 @@ describe("POST /app/api/uploads/presign (issue #12)", () => {
       assetId: string;
       presignedPutUrl: string;
       r2Key: string;
+      expiresAt: string;
     }>;
     expect(body).toHaveLength(2);
     expect(body[0].r2Key).toMatch(
@@ -91,6 +92,11 @@ describe("POST /app/api/uploads/presign (issue #12)", () => {
       const url = new URL(item.presignedPutUrl);
       expect(url.hostname).toMatch(/r2\.cloudflarestorage\.com$/);
       expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
+      // expiresAt should be within a few seconds of now + 5 min.
+      const expires = new Date(item.expiresAt);
+      const now = Date.now();
+      expect(expires.getTime()).toBeGreaterThan(now);
+      expect(expires.getTime()).toBeLessThan(now + 5 * 60 * 1000 + 5000);
     }
 
     const persisted = await prisma.asset.findMany({

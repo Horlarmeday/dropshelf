@@ -45,6 +45,7 @@ interface PresignResultItem {
   assetId: string;
   presignedPutUrl: string;
   r2Key: string;
+  expiresAt: string;
 }
 
 interface PresignError {
@@ -147,16 +148,20 @@ export async function action({ request }: ActionFunctionArgs): Promise<Response>
 
   // Execute everything inside a Prisma transaction for atomicity. If the drop
   // is SCOPED, we transition it to UPLOADING in the same transaction as the
-  // Asset row inserts. If any step fails (including R2 URL minting), the
-  // transaction rolls back.
-  const results: PresignResultItem[] = await prisma.$transaction(async (tx) => {
-    const shouldTransition = drop.state === "SCOPED";
+  // Asset row inserts. Re-read the drop state inside the transaction to
+  // handle concurrent presign calls: only the first one actually performs the
+  // transition; the second sees UPLOADING and skips it.
+  const baseResults = await prisma.$transaction(async (tx) => {
+    const txDrop = await tx.drop.findUniqueOrThrow({
+      where: { id: drop.id },
+      select: { id: true, state: true, updatedAt: true },
+    });
 
-    if (shouldTransition) {
+    if (txDrop.state === "SCOPED") {
       const dropLike: DropLike = {
-        id: drop.id,
-        state: drop.state,
-        updatedAt: drop.updatedAt,
+        id: txDrop.id,
+        state: txDrop.state,
+        updatedAt: txDrop.updatedAt,
       };
       const ctx: DropTransitionContext = {
         now: new Date(),
@@ -172,7 +177,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Response>
       });
     }
 
-    const results: PresignResultItem[] = [];
+    const results: Array<{ assetId: string; presignedPutUrl: string; r2Key: string }> = [];
     for (const file of parsed.files) {
       // Create the Asset row inside the transaction.
       const asset = await tx.asset.create({
@@ -206,6 +211,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<Response>
 
     return results;
   });
+
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  const results: PresignResultItem[] = baseResults.map((r) => ({ ...r, expiresAt }));
 
   return new Response(JSON.stringify(results), {
     status: 200,
