@@ -40,6 +40,19 @@
       "missingColorRefs_one": "Missing color ref ({{count}})",
       "missingColorRefs_other": "Missing color refs ({{count}})",
       "remove": "Remove"
+    },
+    "upload": {
+      "dropHere": "Drop your photos here",
+      "orClick": "or click to browse",
+      "formats": "JPG, PNG · up to 50 MB each",
+      "dropMore": "Drop more photos here, or click to add",
+      "photosUploaded": "photos uploaded",
+      "uploading": "uploading",
+      "failed": "failed",
+      "estimatedCost": "Estimated cost: {{count}} credits (you have {{balance}})",
+      "processN": "Process {{count}} photos \u2192",
+      "mobileBlocker": "DropShelf bulk upload is designed for desktop browsers. Please continue on a desktop to drag your photos.",
+      "mobileBlockerTitle": "Desktop required"
     }
   },
   "settings": {
