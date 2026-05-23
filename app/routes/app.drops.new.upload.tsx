@@ -27,6 +27,7 @@ import db from "../db.server";
 import { requireActiveSubscription } from "../lib/auth/requireActiveSubscription";
 import { computeBalance } from "../lib/credit-ledger";
 import { PrismaCreditTransactionRepository } from "../lib/credit-ledger/repository";
+import { MAX_OBJECT_SIZE_BYTES } from "../lib/r2/storage";
 import { DropWizardHeader } from "../components/DropWizardHeader";
 import { MobileBlocker } from "../components/MobileBlocker";
 import { UploadController, type UploadState } from "../components/UploadController";
@@ -154,7 +155,16 @@ export default function DropUploadPage() {
     (e: Event) => {
       const target = e.target as HTMLInputElement;
       if (target.files && target.files.length > 0) {
-        handleFiles(target.files);
+        const validFiles: File[] = [];
+        for (let i = 0; i < target.files.length; i++) {
+          const f = target.files[i];
+          if (f.size <= MAX_OBJECT_SIZE_BYTES) {
+            validFiles.push(f);
+          }
+        }
+        if (validFiles.length > 0) {
+          handleFiles(validFiles);
+        }
         target.value = "";
       }
     },
