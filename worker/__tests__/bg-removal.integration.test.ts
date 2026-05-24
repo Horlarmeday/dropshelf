@@ -27,6 +27,10 @@ import {
   __resetLiveBgRemovalDeps,
   type LiveBgRemovalDeps,
 } from "../../app/lib/ai/live/bgRemoval";
+import {
+  __setLiveSafetyDeps,
+  __resetLiveSafetyDeps,
+} from "../../app/lib/ai/live/safety";
 import { ProviderError } from "../../app/lib/ai/errors";
 
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6380";
@@ -499,6 +503,56 @@ describe("bg-removal live adapter — low-matting review routing (policy comment
       expect(binding.reviewReason).toBeNull();
     } finally {
       __resetVlmOverrides();
+      await cleanup(s);
+    }
+  });
+});
+
+describe("bg-removal live adapter — live safety rejects non-apparel before BG cost", () => {
+  afterEach(() => {
+    __resetLiveSafetyDeps();
+    delete process.env.AI_PROVIDER_SAFETY;
+  });
+
+  it("REJECTED with no debit and no BG-removal cost (safety runs first)", async () => {
+    process.env.AI_PROVIDER_SAFETY = "live";
+    const s = await seed();
+
+    // Live safety transport: clean (unblocked) call, classifies as non-apparel.
+    __setLiveSafetyDeps({
+      transport: async () => ({
+        blocked: false,
+        json: { isApparel: false, isSafe: true },
+        usage: { inputTokens: 50, outputTokens: 5 },
+      }),
+      limiter: { schedule: (fn) => fn() },
+      log: () => {},
+    });
+
+    // BG-removal stays live but must never be reached.
+    const { deps, captured } = makeDeps({});
+    __setLiveBgRemovalDeps(deps);
+
+    try {
+      await runPipeline(s, { until: (st) => st === "REJECTED" || st === "BG_REMOVED" || st === "FAILED" });
+
+      const a = await prisma.asset.findUniqueOrThrow({ where: { id: s.assetId } });
+      expect(a.pipelineStatus).toBe("REJECTED");
+      expect(a.failureReason).toBe("not_apparel");
+      // The safety call's token cost accrues even on reject (issue: "costCents
+      // accrues even on reject"), but the (much larger) BG-removal cost never
+      // does — proving safety gated before BG cost. The fake safety usage maps
+      // to ≤1¢; the BG matting cost in makeDeps is 4¢.
+      expect(a.costCents).toBeLessThanOrEqual(1);
+
+      // BG-removal matting was never invoked.
+      expect(captured.mattingCalls).toHaveLength(0);
+
+      const debits = await prisma.creditTransaction.findMany({
+        where: { shopId: s.shopId, reason: "BG_REMOVAL_DEBIT", assetId: s.assetId },
+      });
+      expect(debits).toHaveLength(0);
+    } finally {
       await cleanup(s);
     }
   });
