@@ -93,6 +93,18 @@ describe("upload page loader /app/drops/new/upload (issue #12)", () => {
     const data = (await res.json()) as Record<string, unknown>;
     const assets = data.assets as Array<Record<string, unknown>>;
     expect(assets).toHaveLength(3);
+
+    // UPLOADED assets get a presigned GET preview URL; others get null.
+    const uploaded = assets.filter((a) => a.pipelineStatus === "UPLOADED");
+    const pending = assets.filter((a) => a.pipelineStatus === "PENDING_UPLOAD");
+    expect(uploaded).toHaveLength(2);
+    for (const a of uploaded) {
+      expect(typeof a.previewUrl).toBe("string");
+      expect(a.previewUrl as string).toContain("X-Amz-Signature");
+    }
+    for (const a of pending) {
+      expect(a.previewUrl).toBeNull();
+    }
   });
 
   it("DRAFT redirects to /app/drops/new/scope?dropId=<id>", async () => {

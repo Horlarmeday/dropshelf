@@ -49,6 +49,7 @@
       "photosUploaded": "photos uploaded",
       "uploading": "uploading",
       "failed": "failed",
+      "uploaded": "Uploaded",
       "estimatedCost": "Estimated cost: {{count}} credits (you have {{balance}})",
       "processN": "Process {{count}} photos \u2192",
       "mobileBlocker": "DropShelf bulk upload is designed for desktop browsers. Please continue on a desktop to drag your photos.",

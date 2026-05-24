@@ -313,6 +313,34 @@ describe("UploadController", () => {
     expect(finalStates[finalStates.length - 1].failedCount).toBe(0);
   });
 
+  it("re-arms after destroy(): uploads still run after a Strict Mode mount→cleanup→mount cycle", async () => {
+    // Regression for the dev-only bug where React Strict Mode double-invokes
+    // the subscription effect (mount → cleanup → mount). The cleanup calls
+    // destroy() (aborted = true) on the controller instance that survives
+    // into the second mount. Before the fix, drain() saw aborted = true and
+    // every subsequent enqueue stayed "queued" forever — "0 photos uploaded".
+    const fetchMock = mockPresignSuccess();
+    globalThis.fetch = fetchMock;
+    installFakeXHR("success");
+
+    const controller = new UploadController("drop-1");
+
+    // Mount 1: subscribe, then Strict Mode cleanup: unsubscribe + destroy.
+    const unsub = controller.onStateChange(() => {});
+    unsub();
+    controller.destroy(); // sets aborted = true
+
+    // Mount 2: re-subscribe (this must re-arm the controller).
+    const statesPromise = collectStates(controller);
+    controller.enqueue(makeFakeFile("photo.jpg"));
+
+    await vi.runAllTimersAsync();
+    const states = await statesPromise;
+
+    expect(states[states.length - 1].doneCount).toBe(1);
+    expect(states[states.length - 1].failedCount).toBe(0);
+  });
+
   it("process button enable rule: all done enables, any uploading disables", () => {
     // The enable rule is tested by examining the derived state from the controller.
     // Here we test the UploadState derivation manually through the controller's
