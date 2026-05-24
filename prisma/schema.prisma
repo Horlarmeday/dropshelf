@@ -224,7 +224,12 @@ model Binding {
   finalVariantShopifyId String?
   finalRole             BindingRole?
 
-  reviewState       BindingReviewState @default(AUTO_BOUND)
+  reviewState       BindingReviewState  @default(AUTO_BOUND)
+  // Why this binding is PENDING_REVIEW, when the reason is not merely
+  // low VLM confidence. Set by the worker (issue #15 — LOW_MATTING_CONFIDENCE
+  // for a poor/degenerate matte); surfaced in the Review Queue by #18. Null
+  // for AUTO_BOUND bindings and for plain low-confidence reviews.
+  reviewReason      BindingReviewReason?
   reviewedAt        DateTime?
   reviewedByStaffId String?
 
@@ -249,6 +254,14 @@ enum BindingReviewState {
   ACCEPTED
   CORRECTED
   REJECTED
+}
+
+// Distinguishes *why* a binding is in review. Today only the matting-quality
+// reason exists (issue #15); a plain low-VLM-confidence review leaves this
+// null. #18 owns surfacing the reason in the Review Queue and may append
+// further values (additive per docs/migration-discipline.md).
+enum BindingReviewReason {
+  LOW_MATTING_CONFIDENCE
 }
 
 // ============================================================
