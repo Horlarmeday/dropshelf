@@ -27,7 +27,7 @@ import db from "../db.server";
 import { requireActiveSubscription } from "../lib/auth/requireActiveSubscription";
 import { computeBalance } from "../lib/credit-ledger";
 import { PrismaCreditTransactionRepository } from "../lib/credit-ledger/repository";
-import { MAX_OBJECT_SIZE_BYTES } from "../lib/r2/storage";
+import { MAX_OBJECT_SIZE_BYTES, signGet } from "../lib/r2/storage";
 import { DropWizardHeader } from "../components/DropWizardHeader";
 import { MobileBlocker } from "../components/MobileBlocker";
 import { UploadController, type UploadState } from "../components/UploadController";
@@ -84,14 +84,25 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const repo = new PrismaCreditTransactionRepository(db);
   const currentBalance = await computeBalance(repo, shop.id);
 
-  return {
-    drop: { id: drop.id, state: drop.state },
-    assets: assets.map((a) => ({
+  // Presign a short-lived GET URL for every already-UPLOADED asset so the
+  // grid can show a real preview for photos uploaded on a prior visit. Other
+  // statuses (PENDING_UPLOAD, FAILED, …) get no preview URL.
+  const assetsWithPreview = await Promise.all(
+    assets.map(async (a) => ({
       id: a.id,
       pipelineStatus: a.pipelineStatus,
       originalFilename: a.originalFilename,
       mimeType: a.mimeType,
+      previewUrl:
+        a.pipelineStatus === "UPLOADED"
+          ? await signGet(a.r2KeyRaw, { ttlSeconds: 600 })
+          : null,
     })),
+  );
+
+  return {
+    drop: { id: drop.id, state: drop.state },
+    assets: assetsWithPreview,
     currentBalance,
   };
 };
@@ -104,6 +115,7 @@ export default function DropUploadPage() {
       pipelineStatus: string;
       originalFilename: string;
       mimeType: string;
+      previewUrl: string | null;
     }>;
     currentBalance: number;
   };
@@ -153,15 +165,19 @@ export default function DropUploadPage() {
 
   const handleDropZone = useCallback(
     (e: Event) => {
-      const target = e.target as HTMLInputElement;
-      if (target.files && target.files.length > 0) {
-        const validFiles: File[] = [];
-        for (let i = 0; i < target.files.length; i++) {
-          const f = target.files[i];
-          if (f.size <= MAX_OBJECT_SIZE_BYTES) {
-            validFiles.push(f);
-          }
-        }
+      // Polaris s-drop-zone exposes selected files as a File[] on
+      // currentTarget.files (the DropZone element) — not on the retargeted
+      // event.target. value can only be reset to '' (file inputs cannot be
+      // set programmatically).
+      const target = e.currentTarget as unknown as {
+        files: File[] | null;
+        value: "" | null;
+      };
+      const selected = target.files ?? [];
+      if (selected.length > 0) {
+        const validFiles = selected.filter(
+          (f) => f.size <= MAX_OBJECT_SIZE_BYTES,
+        );
         if (validFiles.length > 0) {
           handleFiles(validFiles);
         }
@@ -192,13 +208,22 @@ export default function DropUploadPage() {
   }
 
   const { files, uploadingCount, doneCount, failedCount } = uploadState;
-  const hasFiles = files.length > 0;
-  const readyCount = doneCount;
-  const canProcess = uploadingCount === 0 && doneCount > 0 && !processing;
 
-  const uploadedFromServer = data.assets.filter(
+  // Photos uploaded on a prior visit, persisted server-side. Within a single
+  // session these are disjoint from `files` (the loader runs before this
+  // session's uploads), so the two sets never double-count.
+  const serverUploaded = data.assets.filter(
     (a) => a.pipelineStatus === "UPLOADED",
-  ).length;
+  );
+  const uploadedFromServer = serverUploaded.length;
+
+  // The "process" endpoint acts on every UPLOADED asset on the drop — prior
+  // and this-session alike — so the count, grid, and button all derive from
+  // that same total to stay consistent.
+  const totalUploaded = doneCount + uploadedFromServer;
+  const hasContent = files.length > 0 || uploadedFromServer > 0;
+  const readyCount = totalUploaded;
+  const canProcess = uploadingCount === 0 && totalUploaded > 0 && !processing;
 
   return (
     <s-page heading={t("drops.wizard.steps.upload")}>
@@ -208,60 +233,84 @@ export default function DropUploadPage() {
         dropState={data.drop.state as import("@prisma/client").DropState}
       />
 
-      <s-drop-zone
-        accept="image/jpeg,image/png"
-        multiple
-        label={
-          hasFiles
-            ? t("drops.upload.dropMore")
-            : `${t("drops.upload.dropHere")}. ${t("drops.upload.orClick")}. ${t("drops.upload.formats")}`
-        }
-        onChange={handleDropZone}
-      />
+      <s-section>
+        <s-stack direction="block" gap="large">
+          <s-drop-zone
+            accept="image/jpeg,image/png"
+            multiple
+            label={
+              hasContent
+                ? t("drops.upload.dropMore")
+                : `${t("drops.upload.dropHere")}. ${t("drops.upload.orClick")}. ${t("drops.upload.formats")}`
+            }
+            onChange={handleDropZone}
+          />
 
-      {hasFiles && (
-        <>
-          <s-stack direction="inline" gap="large">
-            <s-text>
-              {doneCount + uploadedFromServer}{" "}
-              {t("drops.upload.photosUploaded")}
-            </s-text>
-            {uploadingCount > 0 && (
+          {hasContent && (
+            <>
+              <s-stack direction="inline" gap="large" alignItems="center">
+                <s-text>
+                  {totalUploaded} {t("drops.upload.photosUploaded")}
+                </s-text>
+                {uploadingCount > 0 && (
+                  <s-text color="subdued">
+                    {uploadingCount} {t("drops.upload.uploading")}
+                  </s-text>
+                )}
+                {failedCount > 0 && (
+                  <s-badge tone="critical">
+                    {failedCount} {t("drops.upload.failed")}
+                  </s-badge>
+                )}
+              </s-stack>
               <s-text color="subdued">
-                {uploadingCount} {t("drops.upload.uploading")}
+                {t("drops.upload.estimatedCost", {
+                  count: readyCount,
+                  balance: data.currentBalance,
+                })}
               </s-text>
-            )}
-            {failedCount > 0 && (
-              <s-badge tone="critical">
-                {failedCount} {t("drops.upload.failed")}
-              </s-badge>
-            )}
-          </s-stack>
-          <s-text color="subdued">
-            {t("drops.upload.estimatedCost", {
-              count: readyCount,
-              balance: data.currentBalance,
-            })}
-          </s-text>
-          <s-stack direction="inline" gap="small">
-            {files.map((f) => (
-              <UploadThumb
-                key={f.id}
-                file={f}
-                onRetry={() => controller.retry(f.id)}
-              />
-            ))}
-          </s-stack>
-          <s-button
-            variant="primary"
-            disabled={!canProcess}
-            loading={processing}
-            onClick={handleProcess}
-          >
-            {t("drops.upload.processN", { count: readyCount })}
-          </s-button>
-        </>
-      )}
+              <s-stack direction="inline" gap="base">
+                {serverUploaded.map((a) => (
+                  <s-box
+                    key={a.id}
+                    padding="small-200"
+                    borderWidth="base"
+                    borderRadius="base"
+                  >
+                    <s-stack direction="block" gap="small" alignItems="center">
+                      <s-thumbnail
+                        src={a.previewUrl ?? undefined}
+                        alt={a.originalFilename}
+                        size="base"
+                      />
+                      <s-badge tone="success">
+                        {t("drops.upload.uploaded")}
+                      </s-badge>
+                    </s-stack>
+                  </s-box>
+                ))}
+                {files.map((f) => (
+                  <UploadThumb
+                    key={f.id}
+                    file={f}
+                    onRetry={() => controller.retry(f.id)}
+                  />
+                ))}
+              </s-stack>
+              <s-stack alignItems="end">
+                <s-button
+                  variant="primary"
+                  disabled={!canProcess}
+                  loading={processing}
+                  onClick={handleProcess}
+                >
+                  {t("drops.upload.processN", { count: readyCount })}
+                </s-button>
+              </s-stack>
+            </>
+          )}
+        </s-stack>
+      </s-section>
     </s-page>
   );
 }

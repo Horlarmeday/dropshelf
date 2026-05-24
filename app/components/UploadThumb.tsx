@@ -1,12 +1,18 @@
 // UploadThumb — per-photo thumbnail in the upload grid (issue #12).
 //
-// Renders a thumbnail from a local blob URL via <s-thumbnail>, with a
-// status badge stacked beneath: uploading progress, done check, or
-// failed retry. Zero custom CSS — 100% Polaris Web Components.
+// Renders a local preview via <s-thumbnail>, with a status badge stacked
+// beneath: uploading progress, done check, or failed retry. 100% Polaris
+// Web Components.
 //
-// The component revokes the blob URL on unmount for memory hygiene.
+// The preview source is a data: URL (FileReader.readAsDataURL), not a
+// blob: object URL. Inside the Shopify Admin embedded iframe, s-thumbnail
+// cannot resolve blob: URLs (net::ERR_FILE_NOT_FOUND) — the blob registry
+// isn't reachable from the component's render context — so it falls back to
+// its broken-image placeholder. A data: URL carries the bytes inline and
+// renders regardless of context. No object URL is created, so none needs
+// revoking; the data string is dropped when the component unmounts.
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useState } from "react";
 import type { UploadFileState } from "./UploadController";
 
 export interface UploadThumbProps {
@@ -15,13 +21,22 @@ export interface UploadThumbProps {
 }
 
 export function UploadThumb({ file, onRetry }: UploadThumbProps) {
-  const objectUrl = useMemo(() => URL.createObjectURL(file.file), [file.file]);
+  const [dataUrl, setDataUrl] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    return () => {
-      URL.revokeObjectURL(objectUrl);
+    let cancelled = false;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (!cancelled && typeof reader.result === "string") {
+        setDataUrl(reader.result);
+      }
     };
-  }, [objectUrl]);
+    reader.readAsDataURL(file.file);
+    return () => {
+      cancelled = true;
+      reader.abort();
+    };
+  }, [file.file]);
 
   const statusBadge = (() => {
     switch (file.status) {
@@ -53,13 +68,11 @@ export function UploadThumb({ file, onRetry }: UploadThumbProps) {
   })();
 
   return (
-    <s-stack direction="block" gap="small">
-      <s-thumbnail
-        src={objectUrl}
-        alt={file.file.name}
-        size="small"
-      />
-      {statusBadge}
-    </s-stack>
+    <s-box padding="small-200" borderWidth="base" borderRadius="base">
+      <s-stack direction="block" gap="small" alignItems="center">
+        <s-thumbnail src={dataUrl} alt={file.file.name} size="base" />
+        {statusBadge}
+      </s-stack>
+    </s-box>
   );
 }

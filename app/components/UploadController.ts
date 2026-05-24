@@ -61,6 +61,12 @@ export class UploadController {
   }
 
   onStateChange(listener: StateListener): () => void {
+    // Re-arm after a prior destroy(). React Strict Mode (dev) double-invokes
+    // effects — mount → cleanup → mount — and the cleanup calls destroy(),
+    // which would otherwise leave this.aborted = true on the surviving
+    // instance and silently block every future upload (drain() exits on
+    // !this.aborted). Re-subscribing means the controller is live again.
+    this.aborted = false;
     this.listeners.add(listener);
     listener(deriveState(this.files));
     return () => {
