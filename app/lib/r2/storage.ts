@@ -113,6 +113,32 @@ export async function mintUploadUrl(
   return { presignedPutUrl, r2Key };
 }
 
+// Put bytes directly to R2 from the worker process (issue #15).
+//
+// This is a deliberate, narrowly-scoped extension to the "bytes never flow
+// through this host process" rule stated at the top of the module. The
+// browser upload and the AI-provider / Shopify pulls all use presigned URLs so
+// bytes never touch Fly. The BG-removal composite is the one exception: `sharp`
+// must pull the matted cutout and the Brand Canvas locally to composite them
+// (presigned PUT can't express a server-side write of freshly-composed bytes),
+// then the composed PNG is written here. Scoped to processed cutouts only —
+// not a general-purpose byte conduit. (ADR 0004 byte-handoff documentation.)
+export async function putObject(
+  r2Key: string,
+  bytes: Uint8Array,
+  contentType: SupportedMimeType,
+): Promise<void> {
+  const { client, bucket } = getClient();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: r2Key,
+      Body: bytes,
+      ContentType: contentType,
+    }),
+  );
+}
+
 export async function signGet(
   r2Key: string,
   opts: { ttlSeconds?: number } = {},
