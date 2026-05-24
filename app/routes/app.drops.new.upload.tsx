@@ -222,22 +222,27 @@ export default function DropUploadPage() {
       {hasFiles && (
         <>
           <s-stack direction="inline" gap="large">
-            <s-text>{doneCount + uploadedFromServer} {t("drops.upload.photosUploaded")}</s-text>
+            <s-text>
+              {doneCount + uploadedFromServer}{" "}
+              {t("drops.upload.photosUploaded")}
+            </s-text>
             {uploadingCount > 0 && (
-              <s-text color="subdued">{uploadingCount} {t("drops.upload.uploading")}</s-text>
+              <s-text color="subdued">
+                {uploadingCount} {t("drops.upload.uploading")}
+              </s-text>
             )}
             {failedCount > 0 && (
-              <s-badge tone="critical">{failedCount} {t("drops.upload.failed")}</s-badge>
+              <s-badge tone="critical">
+                {failedCount} {t("drops.upload.failed")}
+              </s-badge>
             )}
           </s-stack>
-
           <s-text color="subdued">
             {t("drops.upload.estimatedCost", {
               count: readyCount,
               balance: data.currentBalance,
             })}
           </s-text>
-
           <s-stack direction="inline" gap="small">
             {files.map((f) => (
               <UploadThumb
@@ -247,7 +252,6 @@ export default function DropUploadPage() {
               />
             ))}
           </s-stack>
-
           <s-button
             variant="primary"
             disabled={!canProcess}

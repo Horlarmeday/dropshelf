@@ -84,53 +84,61 @@ export function DropWizardHeader(props: DropWizardHeaderProps) {
   const saveExit = useFetcher();
 
   return (
-    <s-stack direction="block" gap="small">
-      <s-stack direction="inline" gap="small" alignItems="center">
-        {STEP_ORDER.map((step, idx) => {
-          const isCurrent = step === props.currentStep;
-          const isEnabled = idx <= enabledUpTo;
-          const href = hrefFor(step, props.dropId);
-          const label = t(`drops.wizard.steps.${step}`);
-
-          if (isEnabled && !isCurrent) {
-            return (
-              <s-link key={step} href={href}>
-                {label}
-              </s-link>
-            );
-          }
-          return (
-            <s-text
-              key={step}
-              color={isCurrent ? undefined : "subdued"}
-              aria-current={isCurrent ? "step" : undefined}
-              aria-disabled={!isEnabled ? "true" : undefined}
-            >
-              {label}
-            </s-text>
-          );
-        })}
-      </s-stack>
-
-      {props.backBlockedReason !== null && props.backBlockedReason !== undefined ? (
-        <s-banner tone="info">
-          <s-paragraph>{props.backBlockedReason}</s-paragraph>
-        </s-banner>
-      ) : null}
-
-      <saveExit.Form method="post" action="/app/drops">
-        <s-button
-          type="submit"
-          variant="secondary"
-          loading={saveExit.state !== "idle"}
+    <s-box paddingBlockEnd="large-200">
+      <s-stack direction="block" gap="small">
+        <s-stack
+          direction="inline"
+          gap="small-100 large-300"
+          alignItems="center"
         >
-          {t("drops.wizard.saveAndExit")}
-        </s-button>
-      </saveExit.Form>
+          {STEP_ORDER.map((step, idx) => {
+            const isCurrent = step === props.currentStep;
+            const isEnabled = idx <= enabledUpTo;
+            const href = hrefFor(step, props.dropId);
+            const label = t(`drops.wizard.steps.${step}`);
 
-      {/* Silence the unused-var lint on currentIndex when downstream
+            if (isEnabled && !isCurrent) {
+              return (
+                <s-link key={step} href={href}>
+                  {label}
+                </s-link>
+              );
+            }
+            return (
+              <s-text
+                key={step}
+                color={isCurrent ? undefined : "subdued"}
+                aria-current={isCurrent ? "step" : undefined}
+                aria-disabled={!isEnabled ? "true" : undefined}
+              >
+                {label}
+              </s-text>
+            );
+          })}
+          <s-stack alignItems="end">
+            <saveExit.Form method="post" action="/app/drops">
+              <s-button
+                type="submit"
+                variant="secondary"
+                loading={saveExit.state !== "idle"}
+              >
+                {t("drops.wizard.saveAndExit")}
+              </s-button>
+            </saveExit.Form>
+          </s-stack>
+        </s-stack>
+
+        {props.backBlockedReason !== null &&
+        props.backBlockedReason !== undefined ? (
+          <s-banner tone="info">
+            <s-paragraph>{props.backBlockedReason}</s-paragraph>
+          </s-banner>
+        ) : null}
+
+        {/* Silence the unused-var lint on currentIndex when downstream
           steps add highlight styling. */}
-      <span hidden>{currentIndex}</span>
-    </s-stack>
+        <span hidden>{currentIndex}</span>
+      </s-stack>
+    </s-box>
   );
 }
