@@ -1,6 +1,6 @@
-export function idempotencyKey(params: {
+export function idempotencyKey(_params: {
   assetId: string;
   stage: "safety" | "bg-removal" | "classify" | "bind";
 }): string {
-  return `${params.assetId}:${params.stage}`;
+  throw new Error("idempotencyKey not implemented");
 }
