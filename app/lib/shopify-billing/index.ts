@@ -30,6 +30,8 @@ export type {
   SubscriptionCreateResult,
   SubscriptionCancelInput,
   SubscriptionCancelResult,
+  GetSubscriptionInput,
+  GetSubscriptionResult,
   UsageRecordCreateInput,
   UsageRecordCreateResult,
 } from "./billingClient";

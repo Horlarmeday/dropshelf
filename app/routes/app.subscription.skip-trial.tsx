@@ -6,7 +6,6 @@
 // (no-trial) charge.
 
 import type { ActionFunctionArgs } from "react-router";
-import { redirect } from "react-router";
 
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -17,6 +16,7 @@ import {
 } from "../lib/shopify-billing";
 import { getBillingClientForShop } from "../lib/shopify-billing/billingClient";
 import { PrismaCreditTransactionRepository } from "../lib/credit-ledger/repository";
+import { buildBillingReturnUrl } from "../lib/auth/buildBillingReturnUrl";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -30,7 +30,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const returnUrl = new URL("/app/onboarding/return", request.url).toString();
+  // Return to the app's embedded admin URL (admin.shopify.com/.../apps/...),
+  // not our app origin — see buildBillingReturnUrl. Activation + credit grants
+  // run via the app_subscriptions/update webhook, not a return loader.
+  const returnUrl = buildBillingReturnUrl({
+    appPath: "/app/drops",
+    request,
+    shopDomain: session.shop,
+  });
   try {
     const result = await skipTrial({
       shopId: shop.id,
@@ -40,7 +47,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       ledger: new PrismaCreditTransactionRepository(db),
       now: new Date(),
     });
-    return redirect(result.confirmationUrl);
+    // Confirmation URL is on admin.shopify.com — can't render in our embedded
+    // iframe (X-Frame-Options: deny). Return it as data; the caller breaks out
+    // of the iframe via App Bridge. See useBillingRedirect.
+    return { confirmationUrl: result.confirmationUrl };
   } catch (err) {
     if (
       err instanceof NoActiveSubscriptionError ||

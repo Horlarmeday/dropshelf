@@ -72,7 +72,7 @@ describe("/app/onboarding/plan-picker (integration)", () => {
     expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 
-  it("action with tier=STARTER calls createSubscription({ withTrial:true }) and returns 302 to confirmationUrl", async () => {
+  it("action with tier=STARTER calls createSubscription({ withTrial:true }) and returns confirmationUrl as data", async () => {
     const shop = await makeShop(prisma);
     authenticateAdmin.mockResolvedValueOnce({
       session: { shop: shop.shopifyDomain },
@@ -90,11 +90,20 @@ describe("/app/onboarding/plan-picker (integration)", () => {
       context: {},
     } as Parameters<typeof action>[0]);
 
-    expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toMatch(/^https:\/\/shopify\.example\/confirm\//);
+    // The action returns the confirmation URL as data (not a 302) so the
+    // client can break out of the embedded iframe via App Bridge — admin URLs
+    // can't render inside the iframe. See useBillingRedirect.
+    expect(res).not.toBeInstanceOf(Response);
+    const data = res as { confirmationUrl: string };
+    expect(data.confirmationUrl).toMatch(/^https:\/\/shopify\.example\/confirm\//);
     const reloaded = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
-    expect(reloaded.subscriptionStatus).toBe("TRIAL");
+    // The subscription is created but PENDING approval on Shopify. The shop must
+    // stay NONE (blocked by requireActiveSubscription) so a merchant who bounces
+    // back without approving cannot reach /app/*. Status only becomes TRIAL/ACTIVE
+    // once the app/subscriptions/update webhook confirms approval.
+    expect(reloaded.subscriptionStatus).toBe("NONE");
     expect(reloaded.planTier).toBe("STARTER");
+    expect(reloaded.shopifySubscriptionId).not.toBeNull();
   });
 
   it("action with an invalid tier returns 400", async () => {
@@ -115,7 +124,8 @@ describe("/app/onboarding/plan-picker (integration)", () => {
       context: {},
     } as Parameters<typeof action>[0]);
 
-    expect(res.status).toBe(400);
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).status).toBe(400);
   });
 
   it("action returns 400 when the shop is unknown", async () => {
@@ -133,6 +143,7 @@ describe("/app/onboarding/plan-picker (integration)", () => {
       params: {},
       context: {},
     } as Parameters<typeof action>[0]);
-    expect(res.status).toBe(400);
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).status).toBe(400);
   });
 });

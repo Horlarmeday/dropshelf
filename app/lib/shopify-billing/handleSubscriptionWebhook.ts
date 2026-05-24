@@ -1,24 +1,11 @@
-// Shopify Billing wrapper — handleSubscriptionWebhook.
-//
-// Invoked by /webhooks/app/subscriptions/update. Mirrors Shopify status onto
-// Shop and issues PLAN_GRANT exactly once per billing period.
-//
-// Idempotency model:
-//   - First-time ACTIVE: detected by status=ACTIVE AND no PLAN_GRANT exists
-//     yet for this shop. Writes PLAN_GRANT via applyTransaction (NOT
-//     monthlyReset — there's no prior period to expire).
-//   - Renewal: detected by status=ACTIVE AND currentPeriodEnd advancing past
-//     the persisted value. Delegates to monthlyReset, which writes EXPIRATION
-//     for the leftover and PLAN_GRANT for the new period in one transaction.
-//   - Replay: status=ACTIVE with no currentPeriodEnd change → no ledger
-//     change, no audit row.
-
 import type { PrismaClient, Shop, SubscriptionStatus } from "@prisma/client";
 
 import { applyTransaction } from "../credit-ledger/applyTransaction";
 import { monthlyReset } from "../credit-ledger/monthlyReset";
+import { welcomeGrant } from "../credit-ledger/welcomeGrant";
 import type { CreditTransactionRepository } from "../credit-ledger/repository";
 import { getPlan } from "../pricing/plans";
+import { logger as defaultLogger, type Logger } from "../logger";
 import type { SubscriptionWebhookPayload } from "./types";
 
 export interface HandleSubscriptionWebhookInput {
@@ -26,22 +13,36 @@ export interface HandleSubscriptionWebhookInput {
   readonly db: PrismaClient;
   readonly ledger: CreditTransactionRepository;
   readonly now: Date;
+  readonly log?: Logger;
 }
 
 export async function handleSubscriptionWebhook(
   input: HandleSubscriptionWebhookInput,
 ): Promise<void> {
+  const log = input.log ?? defaultLogger;
   const shop = await input.db.shop.findFirst({
     where: { shopifySubscriptionId: input.payload.shopifySubscriptionId },
   });
   if (shop === null) {
-    return; // unknown subscription — no-op
+    log.warn(
+      { shopifySubscriptionId: input.payload.shopifySubscriptionId },
+      "subscription webhook: no Shop matches shopifySubscriptionId — no-op",
+    );
+    return;
   }
 
   const previousStatus = shop.subscriptionStatus;
   const previousPeriodEnd = shop.currentPeriodEnd;
-  const nextStatus = input.payload.status;
   const nextPeriodEnd = input.payload.currentPeriodEnd;
+  const metadata = { source: "app/app_subscriptions/update" };
+
+  const isTrialing =
+    input.payload.status === "ACTIVE" &&
+    shop.trialEndsAt !== null &&
+    shop.trialEndsAt.getTime() > input.now.getTime();
+  const nextStatus: SubscriptionStatus = isTrialing
+    ? "TRIAL"
+    : input.payload.status;
 
   await input.db.shop.update({
     where: { id: shop.id },
@@ -50,14 +51,26 @@ export async function handleSubscriptionWebhook(
       currentPeriodEnd: nextPeriodEnd,
     },
   });
+  log.info(
+    {
+      shopId: shop.id,
+      shopifySubscriptionId: shop.shopifySubscriptionId,
+      previousStatus,
+      nextStatus,
+      isTrialing,
+    },
+    "subscription webhook: shop status mirrored",
+  );
 
-  if (nextStatus === "ACTIVE") {
+  if (input.payload.status === "ACTIVE") {
     await handleActivation({
       shop,
+      isTrialing,
       previousPeriodEnd,
       nextPeriodEnd,
       ledger: input.ledger,
       db: input.db,
+      log,
     });
   } else if (statusTransitionedTo(previousStatus, nextStatus, "CANCELLED")) {
     await input.db.auditLog.create({
@@ -66,8 +79,10 @@ export async function handleSubscriptionWebhook(
         action: "subscription.cancelled",
         targetType: "AppSubscription",
         targetId: shop.shopifySubscriptionId,
+        metadata,
       },
     });
+    log.info({ shopId: shop.id }, "subscription webhook: cancelled audited");
   } else if (statusTransitionedTo(previousStatus, nextStatus, "PAST_DUE")) {
     await input.db.auditLog.create({
       data: {
@@ -75,8 +90,10 @@ export async function handleSubscriptionWebhook(
         action: "subscription.past_due",
         targetType: "AppSubscription",
         targetId: shop.shopifySubscriptionId,
+        metadata,
       },
     });
+    log.info({ shopId: shop.id }, "subscription webhook: past_due audited");
   }
 }
 
@@ -90,19 +107,55 @@ function statusTransitionedTo(
 
 async function handleActivation(input: {
   shop: Shop;
+  isTrialing: boolean;
   previousPeriodEnd: Date | null;
   nextPeriodEnd: Date;
   ledger: CreditTransactionRepository;
   db: PrismaClient;
+  log: Logger;
 }): Promise<void> {
-  const { shop, previousPeriodEnd, nextPeriodEnd, ledger, db } = input;
+  const { shop, isTrialing, previousPeriodEnd, nextPeriodEnd, ledger, db, log } =
+    input;
+  const metadata = { source: "app/app_subscriptions/update" };
   if (shop.planTier === null) {
+    log.warn(
+      { shopId: shop.id },
+      "subscription webhook: ACTIVE but shop.planTier is null — cannot grant, skipping",
+    );
     return; // can't grant without a tier; defensive
   }
 
   const plan = getPlan(shop.planTier);
+  if (isTrialing) {
+    const priorWelcome = await db.creditTransaction.count({
+      where: { shopId: shop.id, reason: "WELCOME_GRANT" },
+    });
+    await welcomeGrant(ledger, shop.id);
+    if (priorWelcome === 0) {
+      await db.auditLog.create({
+        data: {
+          shopId: shop.id,
+          action: "subscription.activated",
+          targetType: "AppSubscription",
+          targetId: shop.shopifySubscriptionId,
+          metadata,
+        },
+      });
+      log.info(
+        { shopId: shop.id, tier: shop.planTier },
+        "subscription webhook: trial approved — WELCOME granted, activated audited",
+      );
+    } else {
+      log.debug(
+        { shopId: shop.id },
+        "subscription webhook: trial-window replay — welcome already granted, no-op",
+      );
+    }
+    return;
+  }
 
-  // First activation in this subscription's lifetime: no PLAN_GRANT exists yet.
+  // First paid activation in this subscription's lifetime: no PLAN_GRANT exists
+  // yet. Unlock the plan allotment.
   const priorPlanGrants = await db.creditTransaction.count({
     where: { shopId: shop.id, reason: "PLAN_GRANT" },
   });
@@ -117,14 +170,25 @@ async function handleActivation(input: {
         tier: shop.planTier,
       },
     });
+
+    await welcomeGrant(ledger, shop.id);
     await db.auditLog.create({
       data: {
         shopId: shop.id,
         action: "subscription.activated",
         targetType: "AppSubscription",
         targetId: shop.shopifySubscriptionId,
+        metadata,
       },
     });
+    log.info(
+      {
+        shopId: shop.id,
+        tier: shop.planTier,
+        delta: plan.monthlyCreditAllotment,
+      },
+      "subscription webhook: first paid activation — PLAN_GRANT + WELCOME granted, activated audited",
+    );
     return;
   }
 
@@ -133,6 +197,10 @@ async function handleActivation(input: {
     previousPeriodEnd === null ||
     nextPeriodEnd.getTime() > previousPeriodEnd.getTime();
   if (!periodAdvanced) {
+    log.debug(
+      { shopId: shop.id },
+      "subscription webhook: ACTIVE replay, no period advance — no ledger change",
+    );
     return;
   }
 
@@ -144,6 +212,11 @@ async function handleActivation(input: {
       action: "subscription.renewed",
       targetType: "AppSubscription",
       targetId: shop.shopifySubscriptionId,
+      metadata,
     },
   });
+  log.info(
+    { shopId: shop.id, tier: shop.planTier },
+    "subscription webhook: renewal — monthlyReset applied, renewed audited",
+  );
 }

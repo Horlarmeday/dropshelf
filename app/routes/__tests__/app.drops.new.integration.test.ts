@@ -44,7 +44,7 @@ describe("/app/drops/new (integration)", () => {
       session: { shop: shop.shopifyDomain, onlineAccessInfo: { associated_user: { id: 12345 } } },
     });
 
-    const { action } = await import("../app.drops.new");
+    const { action } = await import("../app.drops.new_");
     const res = await action({
       request: new Request("https://example.com/app/drops/new", { method: "POST" }),
       params: {},
@@ -68,7 +68,7 @@ describe("/app/drops/new (integration)", () => {
       session: { shop: shop.shopifyDomain, onlineAccessInfo: { associated_user: { id: 98765 } } },
     });
 
-    const { action } = await import("../app.drops.new");
+    const { action } = await import("../app.drops.new_");
     const res = await action({
       request: new Request("https://example.com/app/drops/new", { method: "POST" }),
       params: {},
@@ -86,7 +86,7 @@ describe("/app/drops/new (integration)", () => {
       session: { shop: shop.shopifyDomain, onlineAccessInfo: { associated_user: { id: 1 } } },
     });
 
-    const { action } = await import("../app.drops.new");
+    const { action } = await import("../app.drops.new_");
     const r1 = await action({
       request: new Request("https://example.com/app/drops/new", { method: "POST" }),
       params: {},

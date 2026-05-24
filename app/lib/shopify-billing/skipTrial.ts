@@ -83,11 +83,11 @@ export async function skipTrial(
     throw new BillingClientError(cancelResult.userErrors);
   }
 
-  // Clear the old subscription id; createSubscription guards on
-  // `subscriptionStatus === TRIAL/ACTIVE`, so we drop into NONE for the
-  // brief moment between cancel and recreate. The status flips back to
-  // TRIAL after createSubscription persists, then to ACTIVE only when the
-  // webhook confirms the new charge.
+  // Clear the old subscription id and drop status to NONE for the brief moment
+  // between cancel and recreate — createSubscription guards on
+  // `subscriptionStatus === TRIAL/ACTIVE` and would otherwise reject. We
+  // re-assert TRIAL right after createSubscription (below); the status then
+  // flips to ACTIVE only when the webhook confirms the new charge.
   await input.db.shop.update({
     where: { id: input.shopId },
     data: {
@@ -107,9 +107,12 @@ export async function skipTrial(
     now: input.now,
   });
 
-  // createSubscription sets subscriptionStatus to NONE when withTrial=false.
-  // The merchant is in flight to Shopify approval; keep status as TRIAL so
-  // they retain entitlements until the new charge confirms.
+  // createSubscription no longer writes subscriptionStatus (it leaves the shop
+  // at the NONE we set above). This merchant already holds a real trial
+  // entitlement and is only in flight to re-approve; keep status TRIAL so they
+  // retain access until the new charge confirms, at which point the webhook
+  // flips them to ACTIVE (trialEndsAt is null here, so it's treated as a real
+  // charge and unlocks the plan allotment).
   await input.db.shop.update({
     where: { id: input.shopId },
     data: { subscriptionStatus: "TRIAL" },

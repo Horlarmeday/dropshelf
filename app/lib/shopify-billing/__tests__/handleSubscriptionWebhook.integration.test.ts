@@ -47,12 +47,15 @@ describe("handleSubscriptionWebhook (integration)", () => {
     };
   }
 
-  it("first ACTIVE delivery: writes PLAN_GRANT for tier allotment, flips status, sets currentPeriodEnd, writes audit row", async () => {
+  it("first paid activation (trial elapsed): writes PLAN_GRANT for tier allotment, flips status ACTIVE, sets currentPeriodEnd, writes audit row", async () => {
     const subId = "gid://shopify/AppSubscription/first";
     const shop = await makeShop(prisma, {
       subscriptionStatus: "TRIAL",
       planTier: "STARTER",
       shopifySubscriptionId: subId,
+      // Trial already elapsed → this ACTIVE is a real charge, not a trial
+      // approval, so the plan allotment unlocks.
+      trialEndsAt: new Date("2026-05-22T00:00:00Z"),
     });
 
     const now = new Date("2026-05-23T00:00:00Z");
@@ -78,6 +81,91 @@ describe("handleSubscriptionWebhook (integration)", () => {
       where: { shopId: shop.id, action: "subscription.activated" },
     });
     expect(audits).toHaveLength(1);
+  });
+
+  it("trial approval (trialEndsAt in future): grants WELCOME only, status TRIAL, NO PLAN_GRANT, audit row written", async () => {
+    const subId = "gid://shopify/AppSubscription/trial-approve";
+    const shop = await makeShop(prisma, {
+      // createSubscription left the shop at NONE; the merchant just approved
+      // the trial on Shopify, which delivers an ACTIVE webhook.
+      subscriptionStatus: "NONE",
+      planTier: "GROWTH",
+      shopifySubscriptionId: subId,
+      trialEndsAt: new Date("2026-05-30T00:00:00Z"),
+    });
+
+    const now = new Date("2026-05-23T00:00:00Z");
+    await handleSubscriptionWebhook({
+      payload: payload({ shopifySubscriptionId: subId }),
+      db: prisma,
+      ledger,
+      now,
+    });
+
+    const reloaded = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
+    // ADR 0007 §2: a trialing subscription is TRIAL in our model, not ACTIVE.
+    expect(reloaded.subscriptionStatus).toBe("TRIAL");
+
+    const txs = await prisma.creditTransaction.findMany({ where: { shopId: shop.id } });
+    // WELCOME only — the plan allotment stays locked until the first charge.
+    expect(txs.filter((t) => t.reason === "PLAN_GRANT")).toHaveLength(0);
+    const welcome = txs.filter((t) => t.reason === "WELCOME_GRANT");
+    expect(welcome).toHaveLength(1);
+
+    const audits = await prisma.auditLog.findMany({
+      where: { shopId: shop.id, action: "subscription.activated" },
+    });
+    expect(audits).toHaveLength(1);
+  });
+
+  it("trial approval then natural conversion to paid: WELCOME at approval, PLAN_GRANT only after trial elapses", async () => {
+    const subId = "gid://shopify/AppSubscription/trial-then-charge";
+    const shop = await makeShop(prisma, {
+      subscriptionStatus: "NONE",
+      planTier: "STARTER",
+      shopifySubscriptionId: subId,
+      trialEndsAt: new Date("2026-05-30T00:00:00Z"),
+    });
+
+    // 1. Trial approval (Shopify ACTIVE during the trial window).
+    await handleSubscriptionWebhook({
+      payload: payload({ shopifySubscriptionId: subId }),
+      db: prisma,
+      ledger,
+      now: new Date("2026-05-23T00:00:00Z"),
+    });
+
+    let txs = await prisma.creditTransaction.findMany({ where: { shopId: shop.id } });
+    expect(txs.filter((t) => t.reason === "WELCOME_GRANT")).toHaveLength(1);
+    expect(txs.filter((t) => t.reason === "PLAN_GRANT")).toHaveLength(0);
+
+    // 2. Replay during the trial window: still WELCOME-only, idempotent.
+    await handleSubscriptionWebhook({
+      payload: payload({ shopifySubscriptionId: subId }),
+      db: prisma,
+      ledger,
+      now: new Date("2026-05-25T00:00:00Z"),
+    });
+    txs = await prisma.creditTransaction.findMany({ where: { shopId: shop.id } });
+    expect(txs.filter((t) => t.reason === "WELCOME_GRANT")).toHaveLength(1);
+    expect(txs.filter((t) => t.reason === "PLAN_GRANT")).toHaveLength(0);
+
+    // 3. Trial elapses, Shopify charges and delivers ACTIVE → plan unlocks.
+    await handleSubscriptionWebhook({
+      payload: payload({ shopifySubscriptionId: subId }),
+      db: prisma,
+      ledger,
+      now: new Date("2026-05-31T00:00:00Z"),
+    });
+
+    const reloaded = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
+    expect(reloaded.subscriptionStatus).toBe("ACTIVE");
+    txs = await prisma.creditTransaction.findMany({ where: { shopId: shop.id } });
+    const planGrants = txs.filter((t) => t.reason === "PLAN_GRANT");
+    expect(planGrants).toHaveLength(1);
+    expect(planGrants[0]!.delta).toBe(getPlan("STARTER").monthlyCreditAllotment);
+    // WELCOME never double-grants across the whole lifecycle.
+    expect(txs.filter((t) => t.reason === "WELCOME_GRANT")).toHaveLength(1);
   });
 
   it("replay of the same ACTIVE payload: writes no new PLAN_GRANT, no new audit row", async () => {

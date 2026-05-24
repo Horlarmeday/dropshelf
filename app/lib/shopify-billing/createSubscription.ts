@@ -89,12 +89,20 @@ export async function createSubscription(
     ? new Date(input.now.getTime() + plan.trialDays * 24 * 60 * 60 * 1000)
     : null;
 
+  // Persist the PENDING subscription but DO NOT touch subscriptionStatus. The
+  // subscription Shopify just created is unapproved (PENDING) — the merchant is
+  // about to be redirected to `confirmationUrl`. Writing a granting status
+  // (TRIAL/ACTIVE) here would let a merchant who bounces back without approving
+  // walk straight past requireActiveSubscription. A brand-new shop therefore
+  // stays NONE (blocked) until the app/subscriptions/update webhook confirms
+  // approval; handleSubscriptionWebhook then derives TRIAL vs ACTIVE from
+  // trialEndsAt. (skipTrial re-asserts TRIAL itself for the existing-trial
+  // conversion path, where the merchant already holds a real entitlement.)
   await input.db.shop.update({
     where: { id: input.shopId },
     data: {
       shopifySubscriptionId: result.subscriptionId,
       planTier: input.planTier,
-      subscriptionStatus: input.withTrial ? "TRIAL" : "NONE",
       cappedAmountCents,
       trialEndsAt,
     },

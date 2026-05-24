@@ -17,7 +17,7 @@
 // to /app/drops.
 
 import type { DropState } from "@prisma/client";
-import { Form } from "react-router";
+import { useFetcher } from "react-router";
 import { useTranslation } from "react-i18next";
 
 type WizardStep = "scope" | "upload" | "processing" | "review" | "summary";
@@ -81,6 +81,7 @@ export function DropWizardHeader(props: DropWizardHeaderProps) {
   const { t } = useTranslation();
   const enabledUpTo = highestEnabledIndex(props.dropState);
   const currentIndex = STEP_ORDER.indexOf(props.currentStep);
+  const saveExit = useFetcher();
 
   return (
     <s-stack direction="block" gap="small">
@@ -117,11 +118,15 @@ export function DropWizardHeader(props: DropWizardHeaderProps) {
         </s-banner>
       ) : null}
 
-      <Form method="post" action="/app/drops">
-        <s-button type="submit" variant="secondary">
+      <saveExit.Form method="post" action="/app/drops">
+        <s-button
+          type="submit"
+          variant="secondary"
+          loading={saveExit.state !== "idle"}
+        >
           {t("drops.wizard.saveAndExit")}
         </s-button>
-      </Form>
+      </saveExit.Form>
 
       {/* Silence the unused-var lint on currentIndex when downstream
           steps add highlight styling. */}

@@ -199,7 +199,7 @@ export class LiveShopifyBindAdapter implements ShopifyBindAdapter {
           alt: input.altText,
           mediaContentType: "IMAGE",
           originalSource: signedUrl,
-          filename: filenameFromKey(input.processedR2Key),
+          // filename: filenameFromKey(input.processedR2Key),
         },
       ],
     });

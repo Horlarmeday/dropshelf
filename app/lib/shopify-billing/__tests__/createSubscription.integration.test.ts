@@ -38,7 +38,7 @@ describe("createSubscription (integration)", () => {
     billingClient = makeFakeBillingClient();
   });
 
-  it("STARTER with trial: calls subscriptionCreate with trialDays:7 and the documented cappedAmount", async () => {
+  it("STARTER with trial: calls subscriptionCreate with trialDays:7 and the documented cappedAmount, leaving status NONE until webhook approval", async () => {
     const shop = await makeShop(prisma);
     const now = new Date("2026-05-22T12:00:00Z");
 
@@ -79,7 +79,11 @@ describe("createSubscription (integration)", () => {
     const reloaded = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
     expect(reloaded.shopifySubscriptionId).toBe(call!.responseSubscriptionId);
     expect(reloaded.planTier).toBe("STARTER");
-    expect(reloaded.subscriptionStatus).toBe("TRIAL");
+    // The subscription Shopify just created is PENDING approval. createSubscription
+    // must NOT grant a passing status — the shop stays NONE (blocked by
+    // requireActiveSubscription) until the app/subscriptions/update webhook
+    // confirms approval. Persisting TRIAL here was the premature-access bug.
+    expect(reloaded.subscriptionStatus).toBe("NONE");
     expect(reloaded.cappedAmountCents).toBe(expectedCap);
     expect(reloaded.trialEndsAt?.toISOString()).toBe("2026-05-29T12:00:00.000Z");
   });

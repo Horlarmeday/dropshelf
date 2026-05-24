@@ -52,7 +52,7 @@ describe("POST /app/subscription/skip-trial (integration)", () => {
     authenticateAdmin.mockReset();
   });
 
-  it("happy path: trialing shop posts here, kicks off skip-trial, redirects to confirmation URL", async () => {
+  it("happy path: trialing shop posts here, kicks off skip-trial, returns confirmation URL as data", async () => {
     const shop = await makeShop(prisma, {
       subscriptionStatus: "TRIAL",
       planTier: "STARTER",
@@ -72,8 +72,11 @@ describe("POST /app/subscription/skip-trial (integration)", () => {
       context: {},
     } as Parameters<typeof action>[0]);
 
-    expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toMatch(/^https:\/\/shopify\.example\/confirm\//);
+    // Returns the confirmation URL as data (not a 302) so the client can break
+    // out of the embedded iframe via App Bridge. See useBillingRedirect.
+    expect(res).not.toBeInstanceOf(Response);
+    const data = res as { confirmationUrl: string };
+    expect(data.confirmationUrl).toMatch(/^https:\/\/shopify\.example\/confirm\//);
     const audits = await prisma.auditLog.findMany({
       where: { shopId: shop.id, action: "subscription.skipped_trial" },
     });
@@ -93,6 +96,7 @@ describe("POST /app/subscription/skip-trial (integration)", () => {
       params: {},
       context: {},
     } as Parameters<typeof action>[0]);
-    expect(res.status).toBe(400);
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).status).toBe(400);
   });
 });

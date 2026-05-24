@@ -25,6 +25,7 @@ import { PrismaClient } from "@prisma/client";
 import { makeShopifyLogger, redact, type ShopifyLogSink } from "./shopify/logger";
 import { ThrottleRegistry, type ThrottleStatus } from "./shopify/throttle";
 import { withRetry, type ClassifiableResponse } from "./shopify/retry";
+import { ApiVersion } from "@shopify/shopify-app-react-router/server";
 
 export { THROTTLE_SAFETY_MARGIN } from "./shopify/throttle";
 
@@ -115,8 +116,10 @@ const throttleRegistry = new ThrottleRegistry();
 // do NOT import it from app/shopify.server.ts (whose `apiVersion` export is
 // stale) nor hardcode it here.
 let cachedApiVersion: string | null = null;
+export const SHOPIFY_API_VERSION = ApiVersion.January26;
 
 function resolveApiVersion(): string {
+  if (SHOPIFY_API_VERSION) return SHOPIFY_API_VERSION;
   if (cachedApiVersion) return cachedApiVersion;
   const here = path.dirname(fileURLToPath(import.meta.url));
   const tomlPath = path.resolve(here, "../../shopify.app.toml");

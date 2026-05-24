@@ -21,3 +21,10 @@ const TEST_URL =
 
 process.env.TEST_DATABASE_URL = TEST_URL;
 process.env.DATABASE_URL = TEST_URL;
+
+// Quiet the application logger in tests so spec output isn't drowned in JSON
+// log lines. Set LOG_LEVEL explicitly before running tests to override (e.g.
+// LOG_LEVEL=debug npm run test:integration when debugging a webhook path).
+if (process.env.LOG_LEVEL === undefined) {
+  process.env.LOG_LEVEL = "silent";
+}

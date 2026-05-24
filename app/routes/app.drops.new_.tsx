@@ -2,6 +2,14 @@
 // the wizard at /app/drops/new/scope. The handler is action-only; the
 // "New Drop" affordance on /app/drops posts here.
 //
+// Filename note: the trailing underscore (`new_`) keeps the URL at
+// `/app/drops/new` while opting OUT of being a layout parent for the
+// wizard steps (`app.drops.new.scope`, `app.drops.new.upload`). Without
+// it, flat-routes nests those steps under THIS route, so every client
+// navigation into the wizard runs this loader's `redirect("/app/drops")`
+// and bounces the merchant straight back to the list — the drop is created
+// but the wizard never renders. See git history for the diagnosis.
+//
 // Auth: actions don't run parent loaders, so we re-authenticate here.
 
 import type { ActionFunctionArgs } from "react-router";
