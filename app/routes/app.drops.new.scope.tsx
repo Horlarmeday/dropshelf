@@ -8,16 +8,21 @@
 //
 // Action: receives `productGids: string[]` (JSON-encoded form field) from
 // the App Bridge Resource Picker, calls `lockScope`, and 302s to the
-// upload step. Conflicts render a critical banner; empty selection returns
-// 400. The ShopifyClient is built per-request from the Shopify session;
-// tests swap the factory via `__test__setShopifyClientFactory`.
+// upload step. Conflicts return a 409 JSON Response and empty selection a
+// 400; the page reads both back off `fetcher.data` to render the banners.
+// The ShopifyClient is built per-request from the Shopify session; tests
+// swap the factory via `__test__setShopifyClientFactory`.
 //
-// The Resource Picker browser integration itself lands on the client side
-// (App Bridge Web Component); this file handles the form POST it produces.
+// The browser-side Resource Picker is wired here via App Bridge's
+// `useAppBridge().resourcePicker`. "Add products" opens the native picker;
+// the chosen GIDs are staged in client state and shown in the list, then
+// "Confirm scope" POSTs them (JSON-encoded) to the action above.
 
+import { useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { redirect, useLoaderData } from "react-router";
+import { redirect, useFetcher, useLoaderData } from "react-router";
 import { useTranslation } from "react-i18next";
+import { useAppBridge } from "@shopify/app-bridge-react";
 import type { ColorReference, Drop } from "@prisma/client";
 
 import { authenticate } from "../shopify.server";
@@ -77,14 +82,40 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+// A product staged in the client-side selection before scope is locked.
+// `variantCount` comes from the Resource Picker's `totalVariants` (or the
+// persisted snapshot on re-entry); missing-color-ref badges are a post-lock
+// concern (no variant snapshot exists until `lockScope` runs).
+interface Image {
+  id: string;
+  altText?: string;
+  originalSrc: string;
+}
+
+interface PickedProduct {
+  readonly id: string;
+  readonly title: string;
+  readonly variantCount: number;
+  readonly image?: Image;
+}
+
 interface LoaderData {
   readonly drop: Pick<Drop, "id" | "state" | "scopedProductIds" | "name">;
   readonly scopedProducts: ScopedProductRow[];
   readonly snapshot: VariantSnapshotRow[];
   readonly colorReferences: ColorReferenceRow[];
   readonly isLocked: boolean;
-  readonly conflict: { conflicts: ProductLockConflict[] } | null;
-  readonly emptyPickError: boolean;
+  // Seeds the client-side staging list when re-entering a draft that already
+  // has products picked (or a locked drop being viewed read-only).
+  readonly pickedSeed: PickedProduct[];
+}
+
+// What the action returns on the non-redirect paths, surfaced via fetcher.data
+// so the page can render the conflict / empty-pick banners.
+interface ScopeActionData {
+  readonly conflicts?: ProductLockConflict[];
+  readonly emptyPickError?: boolean;
+  readonly error?: string;
 }
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -122,11 +153,23 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
           },
         });
 
+  const variantCounts = new Map<string, number>();
+  for (const row of snapshot) {
+    variantCounts.set(row.productId, (variantCounts.get(row.productId) ?? 0) + 1);
+  }
+
   const scopedProducts: ScopedProductRow[] = drop.scopedProductIds.map((productId) => {
     const titleFromSnapshot =
       snapshot.find((row) => row.productId === productId)?.productTitle ?? productId;
     return { productId, title: titleFromSnapshot, thumbnailUrl: null };
   });
+
+  const pickedSeed: PickedProduct[] = drop.scopedProductIds.map((productId) => ({
+    id: productId,
+    title:
+      snapshot.find((row) => row.productId === productId)?.productTitle ?? productId,
+    variantCount: variantCounts.get(productId) ?? 0,
+  }));
 
   const data: LoaderData = {
     drop: {
@@ -142,8 +185,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       colorLabel: c.colorLabel,
     })),
     isLocked: drop.state !== "DRAFT",
-    conflict: null,
-    emptyPickError: false,
+    pickedSeed,
   };
   return data;
 };
@@ -216,56 +258,181 @@ export default function DropScopePage() {
   const data = useLoaderData<typeof loader>() as LoaderData;
   const { t } = useTranslation();
 
+  if (data.isLocked) {
+    // Read-only view of a locked drop: the persisted snapshot drives the
+    // rich variant-count + missing-color-ref badges. No picker, no Confirm.
+    return (
+      <s-page heading={t("drops.scope.title")}>
+        <DropWizardHeader
+          currentStep="scope"
+          dropId={data.drop.id}
+          dropState={data.drop.state}
+        />
+        <s-section>
+          <s-paragraph>{t("drops.scope.subtitle")}</s-paragraph>
+        </s-section>
+        <s-banner tone="info">
+          <s-paragraph>{t("drops.scope.lockedBanner")}</s-paragraph>
+        </s-banner>
+        <s-section>
+          <DropScopeList
+            dropId={data.drop.id}
+            dropState={data.drop.state}
+            products={data.scopedProducts}
+            snapshot={data.snapshot}
+            colorReferences={data.colorReferences}
+          />
+        </s-section>
+      </s-page>
+    );
+  }
+
+  return <DropScopeStaging data={data} />;
+}
+
+// The editable (DRAFT) scope step. Picks products via the App Bridge Resource
+// Picker, stages them in client state, and POSTs the GIDs to lockScope on
+// Confirm. Split from the page so the App Bridge hook never mounts in the
+// read-only branch above.
+function DropScopeStaging({ data }: { readonly data: LoaderData }) {
+  const { t } = useTranslation();
+  const shopify = useAppBridge();
+
+  // Staged selection lives client-side until Confirm; seeded from any
+  // already-persisted scope so re-entering a draft shows prior picks.
+  const [picked, setPicked] = useState<PickedProduct[]>(() => [...data.pickedSeed]);
+
+  const confirm = useFetcher<ScopeActionData>();
+  const confirming = confirm.state !== "idle";
+  const result = confirm.data;
+
+  const openPicker = async () => {
+    const selection = await shopify.resourcePicker({
+      type: "product",
+      multiple: true,
+      action: "select",
+      selectionIds: picked.map((p) => ({ id: p.id })),
+    });
+    if (selection === undefined) {
+      return;
+    }
+    setPicked(
+      selection.map((product) => ({
+        id: product.id,
+        title: product.title,
+        variantCount: product.totalVariants,
+        image: product.images?.[0]
+      })),
+    );
+  };
+
+  const removePicked = (id: string) =>
+    setPicked((prev) => prev.filter((p) => p.id !== id));
+
+  const confirmScope = () =>
+    confirm.submit(
+      { dropId: data.drop.id, productGids: JSON.stringify(picked.map((p) => p.id)) },
+      { method: "post", action: `/app/drops/new/scope?dropId=${data.drop.id}` },
+    );
+
+  const hasConflicts = result?.conflicts !== undefined && result.conflicts.length > 0;
+  const showEmptyError = result?.emptyPickError === true;
+
   return (
     <s-page heading={t("drops.scope.title")}>
+      <s-button slot="primary-action" variant="primary" onClick={openPicker}>
+        {t("drops.scope.addProducts")}
+      </s-button>
+
       <DropWizardHeader
         currentStep="scope"
         dropId={data.drop.id}
         dropState={data.drop.state}
       />
 
-      <s-section>
-        <s-paragraph>{t("drops.scope.subtitle")}</s-paragraph>
-      </s-section>
+      {/*<s-section>*/}
+      {/*  <s-paragraph>{t("drops.scope.subtitle")}</s-paragraph>*/}
+      {/*</s-section>*/}
 
-      {data.isLocked ? (
-        <s-banner tone="info">
-          <s-paragraph>{t("drops.scope.lockedBanner")}</s-paragraph>
-        </s-banner>
-      ) : null}
-
-      {data.conflict !== null && data.conflict.conflicts.length > 0 ? (
-        <s-banner tone="critical">
-          <s-paragraph>{t("drops.scope.errorConflictTitle")}</s-paragraph>
-          <ul>
-            {data.conflict.conflicts.map((c) => (
-              <li key={`${c.productGid}-${c.dropId}`}>
+      {hasConflicts ? (
+        <s-banner tone="critical" heading={t("drops.scope.errorConflictTitle")}>
+          <s-unordered-list>
+            {result!.conflicts!.map((c) => (
+              <s-list-item key={`${c.productGid}-${c.dropId}`}>
                 {t("drops.scope.errorConflictRow", {
                   productGid: c.productGid,
                   dropName: c.dropName ?? c.dropId,
                   dropState: c.dropState,
                 })}
-              </li>
+              </s-list-item>
             ))}
-          </ul>
+          </s-unordered-list>
         </s-banner>
       ) : null}
 
-      {data.emptyPickError ? (
+      {showEmptyError ? (
         <s-banner tone="critical">
           <s-paragraph>{t("drops.scope.errorEmptyPick")}</s-paragraph>
         </s-banner>
       ) : null}
 
       <s-section>
-        <DropScopeList
-          dropId={data.drop.id}
-          dropState={data.drop.state}
-          products={data.scopedProducts}
-          snapshot={data.snapshot}
-          colorReferences={data.colorReferences}
-        />
+        {picked.length === 0 ? (
+          <s-stack alignItems="center" gap="small-100 large-300">
+            <s-paragraph>{t("drops.scope.empty")}</s-paragraph>
+            <s-button variant="primary" onClick={openPicker}>
+              {t("drops.scope.addProducts")}
+            </s-button>
+          </s-stack>
+        ) : (
+          <s-stack direction="block" gap="small">
+            {picked.map((product) => (
+              <s-box
+                key={product.id}
+                padding="base"
+                borderWidth="base"
+                borderRadius="base"
+              >
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  <s-thumbnail
+                    src={product?.image?.originalSrc || undefined}
+                    alt={product?.image?.altText || undefined}
+                    size="base"
+                  ></s-thumbnail>
+                  <s-stack direction="block" gap="small-200">
+                    <s-text>{product.title}</s-text>
+                    <s-badge>
+                      {t("drops.scope.variantCount", {
+                        count: product.variantCount,
+                      })}
+                    </s-badge>
+                  </s-stack>
+                  <s-stack alignItems="end">
+                    <s-button
+                      tone="critical"
+                      variant="tertiary"
+                      onClick={() => removePicked(product.id)}
+                    >
+                      {t("drops.scope.remove")}
+                    </s-button>
+                  </s-stack>
+                </s-stack>
+              </s-box>
+            ))}
+          </s-stack>
+        )}
       </s-section>
+
+      <s-stack alignItems="end">
+        <s-button
+          variant="primary"
+          disabled={picked.length === 0}
+          loading={confirming}
+          onClick={confirmScope}
+        >
+          {t("drops.scope.confirmScope")}
+        </s-button>
+      </s-stack>
     </s-page>
   );
 }
