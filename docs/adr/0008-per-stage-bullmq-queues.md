@@ -5,6 +5,8 @@
 
 ## Context
 
+> **Correction (2026-05-24):** the bind stage uses direct `productUpdate` with the R2 signed URL as `originalSource` (Shopify pulls from R2; no `stagedUploadsCreate`, bytes never traverse Fly), not the staged-upload flow named below. Queue topology is unaffected.
+
 The pipeline has three external-dependency stages: BG removal (fal.ai/Replicate), classification (Gemini), and Shopify binding (`stagedUploadsCreate` + `productVariantAppendMedia`). Each has different concurrency limits, retry semantics, and failure characteristics:
 
 | Stage | Concurrency | Retry safety | Failure isolation |

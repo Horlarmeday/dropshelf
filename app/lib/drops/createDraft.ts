@@ -26,8 +26,6 @@ export async function createDraftDrop(input: CreateDraftDropInput): Promise<Drop
   return input.db.drop.create({
     data: {
       shopId: input.shopId,
-      // state defaults to DRAFT per the Prisma schema — explicit here for
-      // documentation and to keep the test's "no SM call" grep accurate.
       createdByStaffId: input.staffId,
       lastEditedByStaffId: input.staffId,
     },

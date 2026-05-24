@@ -5,6 +5,8 @@
 // fake; production code never imports this file.
 
 import type {
+  GetSubscriptionInput,
+  GetSubscriptionResult,
   ShopifyBillingClient,
   SubscriptionCancelInput,
   SubscriptionCancelResult,
@@ -20,8 +22,18 @@ export interface FakeBillingClient extends ShopifyBillingClient {
       responseSubscriptionId: string;
     })[];
     subscriptionCancel: SubscriptionCancelInput[];
+    getSubscription: GetSubscriptionInput[];
     usageRecordCreate: UsageRecordCreateInput[];
   };
+  // Per-subscription state the fake returns from getSubscription. Tests seed
+  // this to control the currentPeriodEnd the webhook handler reads.
+  readonly subscriptions: Map<string, GetSubscriptionResult>;
+}
+
+export interface MakeFakeBillingClientOptions {
+  // Default currentPeriodEnd returned for any subscription not explicitly
+  // seeded via `subscriptions`. Defaults to null (no billing period yet).
+  readonly defaultCurrentPeriodEnd?: Date | null;
 }
 
 let fakeCounter = 0;
@@ -30,15 +42,21 @@ function nextFakeId(prefix: string): string {
   return `gid://shopify/${prefix}/${fakeCounter}`;
 }
 
-export function makeFakeBillingClient(): FakeBillingClient {
+export function makeFakeBillingClient(
+  options: MakeFakeBillingClientOptions = {},
+): FakeBillingClient {
   const calls: FakeBillingClient["calls"] = {
     subscriptionCreate: [],
     subscriptionCancel: [],
+    getSubscription: [],
     usageRecordCreate: [],
   };
+  const subscriptions = new Map<string, GetSubscriptionResult>();
+  const defaultPeriodEnd = options.defaultCurrentPeriodEnd ?? null;
 
   return {
     calls,
+    subscriptions,
 
     async subscriptionCreate(
       input: SubscriptionCreateInput,
@@ -59,6 +77,19 @@ export function makeFakeBillingClient(): FakeBillingClient {
       return {
         subscriptionId: input.subscriptionId,
         userErrors: [],
+      };
+    },
+
+    async getSubscription(
+      input: GetSubscriptionInput,
+    ): Promise<GetSubscriptionResult> {
+      calls.getSubscription.push(input);
+      const seeded = subscriptions.get(input.subscriptionId);
+      if (seeded) return seeded;
+      return {
+        subscriptionId: input.subscriptionId,
+        status: "ACTIVE",
+        currentPeriodEnd: defaultPeriodEnd,
       };
     },
 

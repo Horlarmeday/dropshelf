@@ -107,7 +107,8 @@
   },
   "billing": {
     "skipTrial": {
-      "banner": "Activate {{tier}} now — {{price}} today",
+      "title": "Trial period",
+      "banner": "You are currently on 7 days trial period, you can skip the trial period by activating {{tier}} now — {{price}} today",
       "cta": "Activate plan now"
     }
   }

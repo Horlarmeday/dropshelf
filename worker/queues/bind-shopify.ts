@@ -5,6 +5,7 @@ import { UnrecoverableError } from "bullmq";
 import { transitionAsset } from "../../app/lib/drop-state/index";
 import type { BindShopifyJobData } from "../queues/index";
 import { getShopifyBindAdapter } from "../../app/lib/ai/index";
+import { MissingShopAuthError } from "../../app/lib/shopify-client";
 import { emit } from "../lib/events";
 import { runWithJobLogger } from "../lib/jobLogger";
 import { maybeCompleteDrop } from "../lib/maybeCompleteDrop";
@@ -69,6 +70,17 @@ export async function bindShopifyProcessor(
         existingShopifyMediaId: binding.shopifyMediaId ?? undefined,
       });
     } catch (err) {
+      // MissingShopAuthError → the merchant must re-install/re-OAuth. We flag
+      // the asset with a stable `needs_reauth` reason the UI aggregates to the
+      // Drop (no DB field; derived). The Drop still completes normally so it
+      // doesn't hang in PROCESSING (PRD "marks Drop as needs_reauth").
+      const failureReason =
+        err instanceof MissingShopAuthError
+          ? "needs_reauth"
+          : err instanceof Error
+            ? err.message
+            : "bind_shopify_failed";
+
       await prisma.$transaction(async (tx) => {
         await tx.asset.update({
           where: { id: assetId },
@@ -77,8 +89,7 @@ export async function bindShopifyProcessor(
               { id: assetId, pipelineStatus: "BINDING_TO_SHOPIFY" },
               { kind: "PERMANENT_FAILURE" },
             ),
-            failureReason:
-              err instanceof Error ? err.message : "bind_shopify_failed",
+            failureReason,
           },
         });
         await maybeCompleteDrop(tx, dropId);
@@ -92,13 +103,11 @@ export async function bindShopifyProcessor(
         attempt: job.attemptsMade,
         payload: {
           stage: "bind-shopify",
-          reason: err instanceof Error ? err.message : "unknown",
+          reason: failureReason,
         },
       });
 
-      throw new UnrecoverableError(
-        err instanceof Error ? err.message : "bind_shopify_failed",
-      );
+      throw new UnrecoverableError(failureReason);
     }
 
     // Persist shopifyMediaId and transition to BOUND.

@@ -13,6 +13,8 @@ import type {
   SubscriptionCreateResult,
   SubscriptionCancelInput,
   SubscriptionCancelResult,
+  GetSubscriptionInput,
+  GetSubscriptionResult,
   UsageRecordCreateInput,
   UsageRecordCreateResult,
 } from "../billingClient";
@@ -24,6 +26,7 @@ describe("ShopifyBillingClient contract", () => {
     const fake: ShopifyBillingClient = makeFakeBillingClient();
     expect(typeof fake.subscriptionCreate).toBe("function");
     expect(typeof fake.subscriptionCancel).toBe("function");
+    expect(typeof fake.getSubscription).toBe("function");
     expect(typeof fake.usageRecordCreate).toBe("function");
   });
 
@@ -33,6 +36,7 @@ describe("ShopifyBillingClient contract", () => {
     });
     expect(typeof real.subscriptionCreate).toBe("function");
     expect(typeof real.subscriptionCancel).toBe("function");
+    expect(typeof real.getSubscription).toBe("function");
     expect(typeof real.usageRecordCreate).toBe("function");
   });
 
@@ -70,6 +74,34 @@ describe("ShopifyBillingClient contract", () => {
     const result: SubscriptionCancelResult = await fake.subscriptionCancel(input);
     expect(result.subscriptionId).toBe("gid://shopify/AppSubscription/123");
     expect(result.userErrors).toEqual([]);
+  });
+
+  it("fake getSubscription returns a GetSubscriptionResult shape", async () => {
+    const periodEnd = new Date("2026-06-22T00:00:00Z");
+    const fake = makeFakeBillingClient({ defaultCurrentPeriodEnd: periodEnd });
+    const input: GetSubscriptionInput = {
+      shopDomain: "example.myshopify.com",
+      subscriptionId: "gid://shopify/AppSubscription/123",
+    };
+    const result: GetSubscriptionResult = await fake.getSubscription(input);
+    expect(result.subscriptionId).toBe("gid://shopify/AppSubscription/123");
+    expect(result.currentPeriodEnd?.getTime()).toBe(periodEnd.getTime());
+    expect(fake.calls.getSubscription).toHaveLength(1);
+  });
+
+  it("fake getSubscription honors seeded per-subscription state", async () => {
+    const fake = makeFakeBillingClient();
+    fake.subscriptions.set("gid://shopify/AppSubscription/seeded", {
+      subscriptionId: "gid://shopify/AppSubscription/seeded",
+      status: "CANCELLED",
+      currentPeriodEnd: null,
+    });
+    const result = await fake.getSubscription({
+      shopDomain: "example.myshopify.com",
+      subscriptionId: "gid://shopify/AppSubscription/seeded",
+    });
+    expect(result.status).toBe("CANCELLED");
+    expect(result.currentPeriodEnd).toBeNull();
   });
 
   it("fake usageRecordCreate returns a UsageRecordCreateResult shape (stub for #27)", async () => {

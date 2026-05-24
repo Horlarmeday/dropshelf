@@ -7,7 +7,7 @@
 // up JSDOM + Web Component shims.
 
 import type { DropState } from "@prisma/client";
-import { Form } from "react-router";
+import { useFetcher } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -31,6 +31,59 @@ export interface DropScopeListProps {
   readonly colorReferences: readonly ColorReferenceRow[];
 }
 
+interface ScopeRowProps {
+  readonly dropId: string;
+  readonly canRemove: boolean;
+  readonly product: ScopedProductRow;
+  readonly variantCount: number;
+  readonly missing: number;
+}
+
+// One row per scoped product. Each owns its own fetcher so clicking Remove
+// shows a loader (and blocks a double-click) only on that row's button, not
+// across the whole list.
+function ScopeRow({ dropId, canRemove, product, variantCount, missing }: ScopeRowProps) {
+  const { t } = useTranslation();
+  const remove = useFetcher();
+  const removing = remove.state !== "idle";
+
+  return (
+    <s-section>
+      <s-stack direction="inline" gap="base" alignItems="center">
+        {product.thumbnailUrl !== null ? (
+          <s-image
+            src={product.thumbnailUrl}
+            alt={product.title}
+            aspectRatio="1/1"
+          />
+        ) : null}
+        <s-stack direction="block" gap="small">
+          <s-text>{product.title}</s-text>
+          <s-stack direction="inline" gap="small">
+            <s-badge>
+              {t("drops.scope.variantCount", { count: variantCount })}
+            </s-badge>
+            {missing > 0 ? (
+              <s-badge tone="warning">
+                {t("drops.scope.missingColorRefs", { count: missing })}
+              </s-badge>
+            ) : null}
+          </s-stack>
+        </s-stack>
+        {canRemove ? (
+          <remove.Form method="post" action={`/app/drops/new/scope?dropId=${dropId}`}>
+            <input type="hidden" name="intent" value="remove" />
+            <input type="hidden" name="productId" value={product.productId} />
+            <s-button type="submit" variant="tertiary" loading={removing}>
+              {t("drops.scope.remove")}
+            </s-button>
+          </remove.Form>
+        ) : null}
+      </s-stack>
+    </s-section>
+  );
+}
+
 export function DropScopeList(props: DropScopeListProps) {
   const { t } = useTranslation();
   const variantCounts = computeVariantCountByProduct(props.snapshot);
@@ -45,45 +98,16 @@ export function DropScopeList(props: DropScopeListProps) {
 
   return (
     <s-stack direction="block" gap="small">
-      {props.products.map((product) => {
-        const variantCount = variantCounts.get(product.productId) ?? 0;
-        const missing = missingColorRefs.get(product.productId) ?? 0;
-        return (
-          <s-section key={product.productId}>
-            <s-stack direction="inline" gap="base" alignItems="center">
-              {product.thumbnailUrl !== null ? (
-                <s-image
-                  src={product.thumbnailUrl}
-                  alt={product.title}
-                  aspectRatio="1/1"
-                />
-              ) : null}
-              <s-stack direction="block" gap="small">
-                <s-text>{product.title}</s-text>
-                <s-stack direction="inline" gap="small">
-                  <s-badge>
-                    {t("drops.scope.variantCount", { count: variantCount })}
-                  </s-badge>
-                  {missing > 0 ? (
-                    <s-badge tone="warning">
-                      {t("drops.scope.missingColorRefs", { count: missing })}
-                    </s-badge>
-                  ) : null}
-                </s-stack>
-              </s-stack>
-              {canRemove ? (
-                <Form method="post" action={`/app/drops/new/scope?dropId=${props.dropId}`}>
-                  <input type="hidden" name="intent" value="remove" />
-                  <input type="hidden" name="productId" value={product.productId} />
-                  <s-button type="submit" variant="tertiary">
-                    {t("drops.scope.remove")}
-                  </s-button>
-                </Form>
-              ) : null}
-            </s-stack>
-          </s-section>
-        );
-      })}
+      {props.products.map((product) => (
+        <ScopeRow
+          key={product.productId}
+          dropId={props.dropId}
+          canRemove={canRemove}
+          product={product}
+          variantCount={variantCounts.get(product.productId) ?? 0}
+          missing={missingColorRefs.get(product.productId) ?? 0}
+        />
+      ))}
     </s-stack>
   );
 }

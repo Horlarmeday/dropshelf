@@ -18,10 +18,12 @@
 // form POSTs do not run parent loaders.
 
 import type { ActionFunctionArgs, LinksFunction } from "react-router";
-import { Form, redirect, useLoaderData } from "react-router";
+import { redirect, useFetcher, useLoaderData } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import { authenticate } from "../shopify.server";
+import { useBillingRedirect } from "../hooks/useBillingRedirect";
+import { buildBillingReturnUrl } from "../lib/auth/buildBillingReturnUrl";
 import db from "../db.server";
 import {
   createSubscription,
@@ -67,7 +69,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const returnUrl = new URL("/app/onboarding/return", request.url).toString();
+  // Return to the app's embedded admin URL (admin.shopify.com/.../apps/...),
+  // NOT our app origin — a top-level redirect to our origin lacks a session
+  // token and gets stuck on the App Bridge bounce page behind a tunnel.
+  // Activation + credit grants are driven by the app_subscriptions/update
+  // webhook (handleSubscriptionWebhook), not here. See buildBillingReturnUrl.
+  const returnUrl = buildBillingReturnUrl({
+    appPath: "/app/drops",
+    request,
+    shopDomain: session.shop,
+  });
   try {
     const result = await createSubscription({
       shopId: shop.id,
@@ -78,9 +89,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       db,
       now: new Date(),
     });
-    return redirect(result.confirmationUrl);
+    return { confirmationUrl: result.confirmationUrl };
   } catch (err) {
     if (err instanceof SubscriptionAlreadyActiveError) {
+      // Internal app route — safe to redirect inside the iframe.
       return redirect("/app/drops");
     }
     throw err;
@@ -95,6 +107,77 @@ function formatOverageRate(cents: number): string {
   return (cents / 100).toFixed(2);
 }
 
+// One card per tier. Each owns its own fetcher so the CTA shows a loader and
+// blocks double-clicks scoped to that tier's submit — without a shared
+// useNavigation spinning every card's button. The confirmationUrl redirect is
+// driven per-card off the fetcher's own data.
+function PlanCard({ plan }: { plan: PlanConfig }) {
+  const { t } = useTranslation();
+  const fetcher = useFetcher<typeof action>();
+  const submitting = fetcher.state !== "idle";
+
+  const data = fetcher.data;
+  useBillingRedirect(
+    data && "confirmationUrl" in data ? data.confirmationUrl : undefined,
+  );
+
+  const tierName = t(`onboarding.planPicker.tiers.${plan.tier}.name`);
+  const tagline = t(`onboarding.planPicker.tiers.${plan.tier}.tagline`);
+  const isRecommended = plan.tier === RECOMMENDED_TIER;
+
+  return (
+    <s-section accessibilityLabel={`${tierName} plan`}>
+      <div className="dropshelf-plan-card__stack">
+        <s-stack direction="block" gap="base">
+          <span className="dropshelf-plan-card__heading">
+            <s-heading>{tierName}</s-heading>
+            {isRecommended && (
+              <s-badge tone="success">
+                {t("onboarding.planPicker.mostPopular")}
+              </s-badge>
+            )}
+          </span>
+          <span className="dropshelf-plan-price">
+            <span className="dropshelf-plan-price__amount">
+              {formatDollars(plan.monthlyPriceCents)}
+            </span>
+            <s-text color="subdued">
+              {t("onboarding.planPicker.perMonth")}
+            </s-text>
+          </span>
+          <s-paragraph>{tagline}</s-paragraph>
+          <fetcher.Form method="post">
+            <input type="hidden" name="tier" value={plan.tier} />
+            <s-button
+              type="submit"
+              variant="primary"
+              inlineSize="fill"
+              loading={submitting}
+            >
+              {t("onboarding.planPicker.cta")}
+            </s-button>
+          </fetcher.Form>
+          <div className="dropshelf-plan-card__includes">
+            <s-stack direction="block" gap="small">
+              <s-text>{t("onboarding.planPicker.includes")}</s-text>
+              <s-paragraph>
+                {t("onboarding.planPicker.creditsPerMonth", {
+                  count: plan.monthlyCreditAllotment,
+                })}
+              </s-paragraph>
+              <s-paragraph>
+                {t("onboarding.planPicker.overageRate", {
+                  rate: formatOverageRate(plan.overageRateCents),
+                })}
+              </s-paragraph>
+            </s-stack>
+          </div>
+        </s-stack>
+      </div>
+    </s-section>
+  );
+}
+
 export default function PlanPicker() {
   const { plans } = useLoaderData<typeof loader>() as { plans: PlanConfig[] };
   const { t } = useTranslation();
@@ -105,60 +188,9 @@ export default function PlanPicker() {
         <s-paragraph>{t("onboarding.planPicker.subtitle")}</s-paragraph>
       </s-section>
       <s-grid gap="base" gridTemplateColumns="1fr 1fr 1fr">
-        {plans.map((plan) => {
-          const tierName = t(`onboarding.planPicker.tiers.${plan.tier}.name`);
-          const tagline = t(`onboarding.planPicker.tiers.${plan.tier}.tagline`);
-          const isRecommended = plan.tier === RECOMMENDED_TIER;
-          return (
-            <s-section
-              key={plan.tier}
-              accessibilityLabel={`${tierName} plan`}
-            >
-              <div className="dropshelf-plan-card__stack">
-                <s-stack direction="block" gap="base">
-                  <span className="dropshelf-plan-card__heading">
-                    <s-heading>{tierName}</s-heading>
-                    {isRecommended && (
-                      <s-badge tone="success">
-                        {t("onboarding.planPicker.mostPopular")}
-                      </s-badge>
-                    )}
-                  </span>
-                  <span className="dropshelf-plan-price">
-                    <span className="dropshelf-plan-price__amount">
-                      {formatDollars(plan.monthlyPriceCents)}
-                    </span>
-                    <s-text color="subdued">
-                      {t("onboarding.planPicker.perMonth")}
-                    </s-text>
-                  </span>
-                  <s-paragraph>{tagline}</s-paragraph>
-                  <Form method="post">
-                    <input type="hidden" name="tier" value={plan.tier} />
-                    <s-button type="submit" variant="primary" inlineSize="fill">
-                      {t("onboarding.planPicker.cta")}
-                    </s-button>
-                  </Form>
-                  <div className="dropshelf-plan-card__includes">
-                    <s-stack direction="block" gap="small">
-                      <s-text>{t("onboarding.planPicker.includes")}</s-text>
-                      <s-paragraph>
-                        {t("onboarding.planPicker.creditsPerMonth", {
-                          count: plan.monthlyCreditAllotment,
-                        })}
-                      </s-paragraph>
-                      <s-paragraph>
-                        {t("onboarding.planPicker.overageRate", {
-                          rate: formatOverageRate(plan.overageRateCents),
-                        })}
-                      </s-paragraph>
-                    </s-stack>
-                  </div>
-                </s-stack>
-              </div>
-            </s-section>
-          );
-        })}
+        {plans.map((plan) => (
+          <PlanCard key={plan.tier} plan={plan} />
+        ))}
       </s-grid>
     </s-page>
   );

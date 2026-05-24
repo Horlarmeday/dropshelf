@@ -251,6 +251,7 @@ export default function DropUploadPage() {
           <s-button
             variant="primary"
             disabled={!canProcess}
+            loading={processing}
             onClick={handleProcess}
           >
             {t("drops.upload.processN", { count: readyCount })}
