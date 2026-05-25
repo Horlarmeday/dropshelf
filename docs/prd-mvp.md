@@ -155,7 +155,7 @@ The MVP targets P95 < 5 minutes end-to-end for a 200-photo Drop. The four Day-90
 - **AI Provider Adapters** — three sibling interfaces with `live` and `mock` implementations swapped via `AI_PROVIDER` env:
   - **BG-removal adapter** — fal.ai / Replicate primary (BiRefNet or BRIA RMBG-2.0), Photoroom fallback. `sharp` handles resize, format normalize, canvas compositing in the same module. ADR 0004.
   - **VLM adapter** — Gemini 2.5 Flash primary (`responseSchema` for structured output), OpenAI fallback for outages only. ADR 0003.
-  - **Safety classifier adapter** — pre-pipeline content moderation; rejects obvious non-apparel before BG cost accrues. Gemini's built-in safety filter or OpenAI moderation endpoint.
+  - **Safety classifier adapter** — pre-pipeline content moderation; rejects obvious non-apparel before BG cost accrues. Uses `gemini-2.5-flash-lite` (cheapest 2.5-family model — a two-boolean apparel/safe gate needs no more) combined with Gemini's built-in safety filter (`blockReason`); no separate moderation SKU.
 - **Pipeline Workers** — three BullMQ stage consumers (`bg-removal`, `classify`, `bind-shopify`) plus an `ops` worker for non-pipeline jobs. Thin glue: pull job, call adapter, persist `Asset.pipelineStatus` and `Asset.costCents`, enqueue next stage. ADR 0008.
 - **Idempotency module** — generates deterministic `{assetId}:{stage}` keys for providers that support them (Replicate, fal.ai). For Shopify mutations, performs `Binding.shopifyMediaId` pre-write dedup check.
 - **Rate Limiting** — per-provider `bottleneck` wrappers + Shopify cost-aware self-throttle reading `extensions.cost.throttleStatus`. Per-queue BullMQ concurrency caps tuned to provider limits.
@@ -247,7 +247,8 @@ Install
 ### Pipeline byte handoff
 
 - Browser uploads photos directly to R2 via short-lived presigned PUT URLs. Fly never sees the upload bytes.
-- Worker passes a signed R2 GET URL to AI providers (fal.ai/Replicate/Gemini); providers fetch from R2 directly.
+- Worker passes a signed R2 GET URL to providers that fetch URLs server-side (fal.ai/Replicate, Photoroom, OpenAI, Shopify); those fetch from R2 directly.
+- **Gemini exception:** the Gemini Developer API can't fetch remote URLs (`fileData.fileUri` is Files API / GCS only), so for the safety + VLM-primary stages the worker fetches the bytes, downscales them (≤1568px, `VLM_MAX_IMAGE_EDGE`), and sends them inline as base64. Those bytes traverse the worker, bounded by the downscale.
 - Worker pushes to Shopify CDN via `stagedUploadsCreate` with a signed R2 URL; Shopify pulls from R2.
 
 ### API contracts (internal)

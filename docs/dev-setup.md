@@ -179,9 +179,12 @@ Redis is reported as `skipped` until issue #7 wires the BullMQ client.
 ## R2 storage (Cloudflare, issue #5)
 
 DropShelf stores raw and processed photo assets in a Cloudflare R2 bucket. The
-browser PUTs directly to R2 via presigned URLs; AI providers and Shopify CDN
-pull directly via signed GET URLs. Bytes never traverse the Fly web/worker
-processes.
+browser PUTs directly to R2 via presigned URLs. Most consumers pull directly via
+signed GET URLs without bytes touching Fly — fal.ai/Replicate, Photoroom, OpenAI,
+and the Shopify CDN. Two exceptions run bytes through the worker: `sharp`
+compositing in BG-removal, and the Gemini safety/VLM calls (Gemini's Developer
+API can't fetch a signed URL, so the worker fetches + downscales + inlines the
+image — see CONTEXT.md → "Upload & byte handoff").
 
 ### Buckets
 

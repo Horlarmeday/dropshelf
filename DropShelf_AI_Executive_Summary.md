@@ -56,6 +56,8 @@ DropShelf AI is built utilizing the high-performance **Shopify React Router 7 ap
 * **The AI Inference Pipeline:** * **Visual Optimization:** Powered via Photoroom API or dedicated Stable Diffusion pipelines for high-precision background removal.
   * **Contextual Analysis & Mapping:** Handled by a dual-model routing architecture. The Minimum Viable Product (MVP) deploys **OpenAI GPT-4o-mini** to leverage its strict *Structured Outputs* feature, ensuring guaranteed JSON payloads that match the app's backend schema without parsing failures. Scale phases will implement **Google Gemini 1.5 Flash / Gemini 2.5 Flash** for high-volume passes to drop visual token processing costs by up to 70%.
 
+    > **Superseded by [ADR 0003](docs/adr/0003-gemini-flash-as-primary-vlm.md) (2026-05-17).** The staged "GPT-4o-mini MVP → Gemini later" plan above was reversed: **`gemini-2.5-flash` is the primary VLM from day one**, with GPT-4o-mini as an outage-only circuit-breaker fallback. The safety gate uses `gemini-2.5-flash-lite`. Gemini 1.5 Flash is legacy and not used. This summary is retained as a historical strategy record.
+
 ### 6. Sustainable Unit Economics & Credit-Based Pricing Model
 
 To defend gross margins against the "multi-angle photography" trap (where merchants upload numerous angles per individual garment variant), DropShelf AI bypasses standard flat variant-count pricing in favor of a hybrid **Credit-Based Value Model** paired with a highly profitable **Metered Overage Architecture**.
