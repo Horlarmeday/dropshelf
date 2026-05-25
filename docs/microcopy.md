@@ -76,6 +76,24 @@ Use Polaris tone words exactly:
 | Cap exceeded | `Raise your usage cap` |
 | Settings exit | `Save and exit` (not `Save changes`, not `Done`) |
 
+## Upload reject-rate guard (issue #54)
+
+Source of truth in code: `app/lib/rate-limit/messages.ts` (keep in sync with this section).
+
+**Shop has tripped the reject-rate limit** (upload-complete returns 429; a screen-level "Uploads paused" notice, not a per-file failure):
+
+> Too many uploads couldn't be processed recently. Check your files are apparel photos and try again in a little while.
+
+**Per-reject reason** (surfaced on a single safety-rejected photo, from `Asset.failureReason`):
+
+| Reason enum | Message |
+|---|---|
+| `not_apparel` | `This doesn't look like an apparel photo. Upload a clear photo of the garment and retry.` |
+| `unsafe_content` | `This photo couldn't be processed. Upload a different apparel photo and retry.` |
+| (any other / unknown) | `This photo couldn't be processed. Check it's a clear apparel photo and retry.` |
+
+`unsafe_content` is deliberately vague — it states the photo couldn't be processed and what to do, without describing or naming the unsafe content (blame-neutral, no detail that invites argument).
+
 ## Forbidden phrases
 
 - "Please" anywhere in product UI

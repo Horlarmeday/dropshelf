@@ -26,6 +26,12 @@ export interface UploadState {
   doneCount: number;
   failedCount: number;
   totalCount: number;
+  // Set when the upload-complete endpoint returns 429 (issue #54 reject-rate
+  // gate). A screen-level "uploads paused" notice rather than marking every
+  // queued file failed — the merchant hasn't done anything wrong with these
+  // specific files; the shop has tripped the abuse guard and should wait for
+  // the window to roll. null when not throttled.
+  blockedMessage: string | null;
 }
 
 type StateListener = (state: UploadState) => void;
@@ -36,7 +42,10 @@ function nextFileId(): string {
   return `file-${fileIdCounter}`;
 }
 
-function deriveState(files: UploadFileState[]): UploadState {
+function deriveState(
+  files: UploadFileState[],
+  blockedMessage: string | null,
+): UploadState {
   let uploadingCount = 0;
   let doneCount = 0;
   let failedCount = 0;
@@ -45,7 +54,23 @@ function deriveState(files: UploadFileState[]): UploadState {
     else if (f.status === "done") doneCount += 1;
     else if (f.status === "failed") failedCount += 1;
   }
-  return { files, uploadingCount, doneCount, failedCount, totalCount: files.length };
+  return {
+    files,
+    uploadingCount,
+    doneCount,
+    failedCount,
+    totalCount: files.length,
+    blockedMessage,
+  };
+}
+
+// Thrown internally when complete returns 429 so upload() can distinguish the
+// reject-rate block from a genuine per-file failure.
+class RejectRateBlockedError extends Error {
+  constructor(public readonly friendlyMessage: string) {
+    super(friendlyMessage);
+    this.name = "RejectRateBlockedError";
+  }
 }
 
 export class UploadController {
@@ -55,6 +80,7 @@ export class UploadController {
   private listeners: Set<StateListener> = new Set();
   private aborted = false;
   private activeControllers: Map<string, AbortController> = new Map();
+  private blockedMessage: string | null = null;
 
   constructor(dropId: string) {
     this.dropId = dropId;
@@ -68,7 +94,7 @@ export class UploadController {
     // !this.aborted). Re-subscribing means the controller is live again.
     this.aborted = false;
     this.listeners.add(listener);
-    listener(deriveState(this.files));
+    listener(deriveState(this.files, this.blockedMessage));
     return () => {
       this.listeners.delete(listener);
     };
@@ -91,6 +117,10 @@ export class UploadController {
   retry(id: string): void {
     const entry = this.files.find((f) => f.id === id);
     if (!entry) return;
+    // A manual retry is the merchant's signal that they've waited out the
+    // reject-rate window — clear the paused notice so the next attempt can
+    // surface a fresh result (it re-blocks if the window hasn't rolled).
+    this.blockedMessage = null;
     entry.status = "queued";
     entry.progress = 0;
     entry.error = null;
@@ -108,14 +138,21 @@ export class UploadController {
   }
 
   private emit(): void {
-    const state = deriveState(this.files);
+    const state = deriveState(this.files, this.blockedMessage);
     for (const listener of this.listeners) {
       listener(state);
     }
   }
 
   private async drain(): Promise<void> {
-    while (this.active < UPLOAD_CONCURRENCY && !this.aborted) {
+    // While the shop is reject-rate blocked (#54), stop pulling new work — every
+    // complete call would 429. The merchant's explicit retry() clears
+    // blockedMessage and re-drains once they've waited out the window.
+    while (
+      this.active < UPLOAD_CONCURRENCY &&
+      !this.aborted &&
+      this.blockedMessage === null
+    ) {
       const entry = this.files.find((f) => f.status === "queued");
       if (!entry) break;
       this.active += 1;
@@ -167,6 +204,19 @@ export class UploadController {
         body: JSON.stringify({}),
       });
 
+      if (completeRes.status === 429) {
+        // Reject-rate gate (#54): the shop has tripped the abuse guard. This is
+        // not a fault of this file — surface a screen-level paused notice and
+        // hold the file as queued so a later retry (after the window rolls) can
+        // complete it, rather than marking it failed.
+        const errBody = (await completeRes.json().catch(() => ({}))) as {
+          message?: string;
+        };
+        throw new RejectRateBlockedError(
+          errBody.message ?? "Uploads are paused. Try again in a little while.",
+        );
+      }
+
       if (!completeRes.ok && completeRes.status !== 409) {
         // 409 means the asset is already past UPLOADED — treat as success.
         const errBody = await completeRes.json().catch(() => ({}));
@@ -177,6 +227,16 @@ export class UploadController {
       entry.progress = 100;
     } catch (err) {
       if (this.aborted) return;
+      if (err instanceof RejectRateBlockedError) {
+        // Don't fail the file — pause it (back to queued) and raise the
+        // screen-level notice. drain() won't re-pick it because we leave it
+        // queued only after setting blockedMessage; the merchant retries
+        // explicitly once the window rolls.
+        this.blockedMessage = err.friendlyMessage;
+        entry.status = "queued";
+        entry.progress = 0;
+        return;
+      }
       entry.status = "failed";
       entry.error = err instanceof Error ? err.message : "Upload failed";
     } finally {

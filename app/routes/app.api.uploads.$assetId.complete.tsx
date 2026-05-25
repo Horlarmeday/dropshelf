@@ -15,6 +15,11 @@ import { authenticate } from "../shopify.server";
 import { requireActiveSubscription } from "../lib/auth/requireActiveSubscription";
 import { transitionAsset } from "../lib/drop-state";
 import { enqueueBgRemoval } from "../lib/queues";
+import { isBlocked } from "../lib/rate-limit/rejectRateLimiter";
+import {
+  REJECT_RATE_LIMITED_CODE,
+  REJECT_RATE_LIMITED_MESSAGE,
+} from "../lib/rate-limit/messages";
 
 export async function action({ request, params }: ActionFunctionArgs): Promise<Response> {
   const { session } = await authenticate.admin(request);
@@ -67,6 +72,25 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<R
     return new Response(
       JSON.stringify({ pipelineStatus: asset.pipelineStatus }),
       { status: 409, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
+  // Reject-rate gate (#54). Safety rejects are free (#15), so a scripted flood
+  // of junk uploads would run up our AI bill with zero revenue. The bg-removal
+  // worker increments a per-shop rolling reject counter on every safety reject;
+  // here we read it and block once the shop has exceeded REJECT_RATE_LIMIT in
+  // the window. The gate is eventually-consistent (the verdict is async, in the
+  // worker, after this route already returned for earlier uploads) — it stops a
+  // *sustained* flood, not the first burst. On block: do NOT transition, do NOT
+  // enqueue, charge nothing. The asset stays PENDING_UPLOAD so a retry after the
+  // window rolls can complete it. 429 is the honest status for a rate limit.
+  if (await isBlocked(shop.id)) {
+    return new Response(
+      JSON.stringify({
+        code: REJECT_RATE_LIMITED_CODE,
+        message: REJECT_RATE_LIMITED_MESSAGE,
+      }),
+      { status: 429, headers: { "Content-Type": "application/json" } },
     );
   }
 

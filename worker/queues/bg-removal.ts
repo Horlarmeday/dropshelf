@@ -9,6 +9,8 @@ import type { AssetPipelineStatus } from "../../app/lib/drop-state/index";
 import { signGet } from "../../app/lib/r2/storage";
 import { getSafetyAdapter, getBgRemovalAdapter } from "../../app/lib/ai/index";
 import { MATTING_REVIEW_THRESHOLD } from "../../app/lib/ai/thresholds";
+import { recordReject } from "../../app/lib/rate-limit/rejectRateLimiter";
+import { logger } from "../../app/lib/logger";
 import { enqueueClassify } from "../queues/index";
 import type { BgRemovalJobData } from "../queues/index";
 import { emit } from "../lib/events";
@@ -94,6 +96,22 @@ export async function bgRemovalProcessor(
           });
           await maybeCompleteDrop(tx, dropId);
         });
+
+        // Abuse guard (#54): a safety reject is free (#15 policy) but not
+        // infinite. Bump the per-shop rolling reject counter so the upload
+        // entry point can throttle a sustained flood. Increment ONLY here — not
+        // on the safety-classification-failure catch (that's an infra error,
+        // not a content reject) nor on the BG-removal / cap-exceeded / VLM paths
+        // (those aren't safety rejects). A counter failure must never strand the
+        // asset, which is already persisted REJECTED above — so swallow and log.
+        try {
+          await recordReject(shopId);
+        } catch (err) {
+          logger.warn(
+            { err, shopId, assetId },
+            "reject-rate-limit: failed to record reject; asset already REJECTED",
+          );
+        }
 
         emit({
           type: "asset.safety.rejected",
