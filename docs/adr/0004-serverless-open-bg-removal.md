@@ -3,6 +3,30 @@
 **Status:** Accepted
 **Date:** 2026-05-17
 
+> **Amendment (2026-05-25): the Photoroom fallback is $0.10/call, not $0.02.**
+> The original "Photoroom = $0.020" figure (and the assumption that the fallback
+> stayed near it) was wrong. The code calls Photoroom's **v2 `/edit` (Image
+> Editing API)** endpoint — required because v2 is the only Photoroom path that
+> pulls a remote R2 URL (v1 remove-bg is POST-only multipart, which would force
+> bytes through Fly). Photoroom bills v2 `/edit` at its **API "Plus" tier =
+> $0.10/call**, 5× the assumed $0.02. (Photoroom's *API* billing tiers
+> Basic/Plus/Enterprise are a distinct product line from its *consumer-app*
+> plans Free/Pro/Max/Ultra; DropShelf is billed on the API line.)
+>
+> **The decision (serverless-primary + Photoroom-fallback) is unchanged.** What
+> changes is the economics: the fallback is now the single most expensive
+> operation in the pipeline, so the **fallback fire-rate** — not the per-call
+> primary cost — is the dominant lever on blended per-image cost. The fallback
+> trigger (`confidenceFromCoverage(coverage) < 0.5`) keys off alpha *coverage*,
+> which measures subject-size-in-frame, not matte cleanliness, so it likely
+> over-fires on legitimately small/large garments. Decision: **instrument the
+> fire-rate + win-rate before tuning** (persist `mattingCoverage`,
+> `fallbackFired`, `fallbackWon` on `Asset`; aggregate via #27), then decide
+> whether to decouple the fallback trigger (a real matte-quality signal) from the
+> review-routing trigger. `PHOTOROOM_COST_CENTS` corrected 2 → 10 so `costCents`,
+> the <35% cost/revenue success bar, and the $50/shop/day alert stop
+> under-counting the most expensive op by 5×. See CONTEXT.md "Cost Monitoring".
+
 ## Context
 
 The exec summary budgeted ~$0.020/image for background removal, modeled on Photoroom API pricing. This is the largest single variable cost line item — collapsing it directly improves gross margin across all tiers.
