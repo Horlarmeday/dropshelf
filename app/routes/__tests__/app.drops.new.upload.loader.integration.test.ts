@@ -107,6 +107,40 @@ describe("upload page loader /app/drops/new/upload (issue #12)", () => {
     }
   });
 
+  it("REJECTED asset surfaces a human-readable reason via failureMessage (#54 AC #5)", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+    const drop = await makeDrop(prisma, shop.id, { state: "UPLOADING" });
+    await makeAsset(prisma, drop.id, {
+      pipelineStatus: "REJECTED",
+      failureReason: "not_apparel",
+    });
+    await makeAsset(prisma, drop.id, {
+      pipelineStatus: "REJECTED",
+      failureReason: "unsafe_content",
+    });
+    await makeAsset(prisma, drop.id, { pipelineStatus: "UPLOADED" });
+
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: shop.shopifyDomain },
+    });
+
+    const res = await loadPage(drop.id);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as Record<string, unknown>;
+    const assets = data.assets as Array<Record<string, unknown>>;
+
+    const notApparel = assets.find((a) => a.pipelineStatus === "REJECTED" && /apparel photo/i.test(String(a.failureMessage)));
+    expect(notApparel).toBeDefined();
+    // The raw enum must NOT leak — the merchant sees microcopy, not "not_apparel".
+    for (const a of assets) {
+      expect(a.failureMessage).not.toBe("not_apparel");
+      expect(a.failureMessage).not.toBe("unsafe_content");
+    }
+    // Non-rejected assets carry no failureMessage.
+    const uploaded = assets.find((a) => a.pipelineStatus === "UPLOADED");
+    expect(uploaded?.failureMessage).toBeNull();
+  });
+
   it("DRAFT redirects to /app/drops/new/scope?dropId=<id>", async () => {
     const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
     const drop = await makeDrop(prisma, shop.id, { state: "DRAFT" });

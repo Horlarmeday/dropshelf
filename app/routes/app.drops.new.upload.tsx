@@ -32,6 +32,7 @@ import { DropWizardHeader } from "../components/DropWizardHeader";
 import { MobileBlocker } from "../components/MobileBlocker";
 import { UploadController, type UploadState } from "../components/UploadController";
 import { UploadThumb } from "../components/UploadThumb";
+import { rejectReasonMessage } from "../lib/rate-limit/messages";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -93,6 +94,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       pipelineStatus: a.pipelineStatus,
       originalFilename: a.originalFilename,
       mimeType: a.mimeType,
+      // Per-reject reason (#54 AC #5). #15 persists not_apparel/unsafe_content
+      // on Asset.failureReason for REJECTED assets; we surface it as human
+      // microcopy so a single reject is a trust moment, not a dead end. (The
+      // richer live per-photo display rides #16's SSE event and lands with
+      // #16/#18; this is the reachable surface today.)
+      failureMessage:
+        a.pipelineStatus === "REJECTED"
+          ? rejectReasonMessage(a.failureReason)
+          : null,
       previewUrl:
         a.pipelineStatus === "UPLOADED"
           ? await signGet(a.r2KeyRaw, { ttlSeconds: 600 })
@@ -115,6 +125,7 @@ export default function DropUploadPage() {
       pipelineStatus: string;
       originalFilename: string;
       mimeType: string;
+      failureMessage: string | null;
       previewUrl: string | null;
     }>;
     currentBalance: number;
@@ -128,6 +139,7 @@ export default function DropUploadPage() {
     uploadingCount: 0,
     doneCount: 0,
     totalCount: 0,
+    blockedMessage: null,
   });
   const [controller] = useState(() => new UploadController(data.drop.id));
   const [processing, setProcessing] = useState(false);
@@ -207,7 +219,14 @@ export default function DropUploadPage() {
     return <MobileBlocker />;
   }
 
-  const { files, uploadingCount, doneCount, failedCount } = uploadState;
+  const { files, uploadingCount, doneCount, failedCount, blockedMessage } =
+    uploadState;
+
+  // Assets the safety classifier rejected on a prior visit (#54 AC #5). Their
+  // reason was persisted by #15; we show it as human microcopy.
+  const rejectedAssets = data.assets.filter(
+    (a) => a.pipelineStatus === "REJECTED" && a.failureMessage,
+  );
 
   // Photos uploaded on a prior visit, persisted server-side. Within a single
   // session these are disjoint from `files` (the loader runs before this
@@ -235,6 +254,24 @@ export default function DropUploadPage() {
 
       <s-section>
         <s-stack direction="block" gap="large">
+          {blockedMessage && (
+            <s-banner tone="warning" heading={t("drops.upload.uploadsPaused")}>
+              {blockedMessage}
+            </s-banner>
+          )}
+
+          {rejectedAssets.length > 0 && (
+            <s-banner tone="critical" heading={t("drops.upload.someRejected")}>
+              <s-stack direction="block" gap="small">
+                {rejectedAssets.map((a) => (
+                  <s-text key={a.id}>
+                    {a.originalFilename}: {a.failureMessage}
+                  </s-text>
+                ))}
+              </s-stack>
+            </s-banner>
+          )}
+
           <s-drop-zone
             accept="image/jpeg,image/png"
             multiple

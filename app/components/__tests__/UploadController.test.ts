@@ -313,6 +313,47 @@ describe("UploadController", () => {
     expect(finalStates[finalStates.length - 1].failedCount).toBe(0);
   });
 
+  it("completion ping returns 429: file is paused (not failed) and blockedMessage is surfaced (#54)", async () => {
+    const fetchMock = vi.fn()
+      // Presign success
+      .mockResolvedValueOnce(defaultPresignOk())
+      // Complete returns 429 with the friendly reject-rate message.
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            code: "reject_rate_limited",
+            message:
+              "Too many uploads couldn't be processed recently. Check your files are apparel photos and try again in a little while.",
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+    installFakeXHR("success");
+
+    const controller = new UploadController("drop-1");
+    const states: UploadState[] = [];
+    const done = new Promise<UploadState[]>((resolve) => {
+      controller.onStateChange((s) => {
+        states.push(s);
+        if (s.blockedMessage !== null) resolve(states);
+      });
+    });
+
+    controller.enqueue(makeFakeFile("photo.jpg"));
+
+    await vi.runAllTimersAsync();
+    const finalStates = await done;
+    const last = finalStates[finalStates.length - 1];
+
+    // Screen-level paused notice, not a per-file failure.
+    expect(last.blockedMessage).toContain("Too many uploads");
+    expect(last.failedCount).toBe(0);
+    expect(last.doneCount).toBe(0);
+    // The file is held (queued), recoverable via retry once the window rolls.
+    expect(last.files[0].status).toBe("queued");
+  });
+
   it("re-arms after destroy(): uploads still run after a Strict Mode mount→cleanup→mount cycle", async () => {
     // Regression for the dev-only bug where React Strict Mode double-invokes
     // the subscription effect (mount → cleanup → mount). The cleanup calls
