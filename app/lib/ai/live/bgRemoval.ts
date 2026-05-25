@@ -401,11 +401,23 @@ const defaultMattingTransport: LiveBgRemovalDeps["mattingTransport"] = async (re
 const defaultPhotoroomTransport: LiveBgRemovalDeps["photoroomTransport"] = async (req) => {
   const key = process.env.PHOTOROOM_API_KEY;
   if (!key) throw new ProviderError("PHOTOROOM_API_KEY not set", 503, "photoroom");
-  // Photoroom pulls the source from R2 directly via the signed URL (image_url),
-  // so no source bytes traverse this process.
-  const url = new URL("https://sdk.photoroom.com/v1/segment");
-  url.searchParams.set("image_url", req.imageUrl);
-  url.searchParams.set("format", "png");
+  // Photoroom Image Editing v2 accepts a remote image URL via GET, so it pulls
+  // the source from R2 itself (the signed URL) — no source bytes traverse this
+  // process for the matte. We pass:
+  //   - imageUrl          — the signed R2 URL (camelCase; v2 query param).
+  //   - removeBackground  — true: we only want the cutout, not a generated bg.
+  //   - outputSize        — croppedSubject: just the matted subject, no canvas
+  //                         fill (we composite onto the Brand Canvas ourselves).
+  //   - export.format     — png: transparent RGBA so the alpha survives for the
+  //                         coverage heuristic and the sharp composite.
+  // (The legacy v1/segment endpoint is POST-only and multipart file-upload only —
+  // it cannot pull a remote URL — so the fallback's "no local bytes" property
+  // depends on using v2 here. Requires the Plus plan.)
+  const url = new URL("https://image-api.photoroom.com/v2/edit");
+  url.searchParams.set("imageUrl", req.imageUrl);
+  url.searchParams.set("removeBackground", "true");
+  url.searchParams.set("outputSize", "croppedSubject");
+  url.searchParams.set("export.format", "png");
   let res: Response;
   try {
     res = await fetch(url, { method: "GET", headers: { "x-api-key": key } });
