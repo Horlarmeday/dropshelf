@@ -65,11 +65,16 @@ const CONFIDENCE_TAPER = 0.1;
 const DEGENERATE_LOW = 0.02;
 const DEGENERATE_HIGH = 0.98;
 
-// fal.ai BiRefNet billing (~$0.004/image at the time of integration). Photoroom
-// per-call (~$0.02/image). Stored as integer cents (rounded up so we never
-// under-bill the merchant's credit accounting).
-const FALAI_COST_CENTS = 1; // ~$0.004 → 1¢ after rounding for credit accrual.
-const PHOTOROOM_COST_CENTS = 2; // ~$0.02 → 2¢.
+// fal.ai BiRefNet billing is per COMPUTE-SECOND ($0.00111/s, verified via the
+// fal pricing API), not flat per-image — a typical matte runs a few seconds, so
+// ~$0.002–0.005/call. Photoroom is ~$0.02/call. We accrue a flat estimate in
+// integer cents (rounded up so we never under-bill the merchant's credit
+// accounting); a later cost-reconciliation pass (#27) trues this up against the
+// fal billing API's per-request `billable_units`. (The credit charged to the
+// merchant is always exactly 1 credit regardless — costCents is internal cost
+// tracking, not the merchant price.)
+const FALAI_COST_CENTS = 1; // ~$0.002–0.005/call → 1¢ estimate for cost tracking.
+const PHOTOROOM_COST_CENTS = 2; // ~$0.02/call → 2¢.
 
 // ─────────────────────────────────────────────────────────────────────────
 // Dependency seam — production wires fal.ai + Photoroom HTTP + real sharp/R2;
@@ -364,15 +369,23 @@ const defaultMattingTransport: LiveBgRemovalDeps["mattingTransport"] = async (re
   configureFal();
   try {
     // fal.subscribe's generic input type is the union of every model's input;
-    // BiRefNet takes `{ image_url }`. We pass the run options as a typed object
-    // and let the SDK route by the model id.
-    const runOptions = {
-      input: { image_url: req.imageUrl },
-      // fal.ai accepts a client-supplied idempotency hint via the request
-      // headers; the SDK forwards `x-fal-idempotency-key`.
-      headers: { "x-fal-idempotency-key": req.idempotencyKey },
-    };
-    const result = await fal.subscribe(FALAI_MODEL, runOptions);
+    // birefnet/v2 takes `{ image_url, model, output_format, ... }` (verified
+    // against the live model schema). We pin:
+    //   - model "Matting" — BiRefNet's matting-tuned checkpoint, the right one
+    //     for apparel cutouts (vs. the generic "General Use (Light)" default).
+    //   - output_format "png" — explicit so an upstream default change can't
+    //     silently switch us to webp/gif.
+    // fal.subscribe (JS client) supports `headers` as a named option; the
+    // gateway recognizes `Idempotency-Key` (the platform-wide idempotency
+    // header) and dedups retries that reuse the same key.
+    const result = await fal.subscribe(FALAI_MODEL, {
+      input: {
+        image_url: req.imageUrl,
+        model: "Matting" as const,
+        output_format: "png" as const,
+      },
+      headers: { "Idempotency-Key": req.idempotencyKey },
+    });
     const data = result.data as { image?: { url?: string } };
     const cutoutUrl = data.image?.url;
     if (!cutoutUrl) {
