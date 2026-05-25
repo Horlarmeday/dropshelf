@@ -80,7 +80,12 @@ async function callLoader(dropId: string): Promise<Response> {
 async function readFrames(
   res: Response,
   predicate: (events: WireEvent[]) => boolean,
-  opts: { onReady?: () => Promise<void> | void; timeoutMs?: number } = {},
+  opts: {
+    onReady?: () => Promise<void> | void;
+    timeoutMs?: number;
+    /** Wait until this many `data:` events have arrived before onReady fires. */
+    readyAfter?: number;
+  } = {},
 ): Promise<{ events: WireEvent[]; sawHeartbeat: boolean; cancel: () => Promise<void> }> {
   const timeoutMs = opts.timeoutMs ?? 5000;
   const reader = (res.body as ReadableStream<Uint8Array>).getReader();
@@ -98,40 +103,46 @@ async function readFrames(
     }
   };
 
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (!readyFired && opts.onReady) {
+  // Enforce the overall deadline by cancelling the reader from a timer — this
+  // unblocks a pending reader.read() cleanly (it resolves { done: true })
+  // instead of leaving a dangling/abandoned read.
+  const deadline = setTimeout(() => void cancel(), timeoutMs);
+
+  const maybeFireReady = async () => {
+    if (readyFired || !opts.onReady) return;
+    const threshold = opts.readyAfter ?? 1;
+    if (events.length >= threshold) {
       readyFired = true;
       await opts.onReady();
     }
-    const chunkP = reader.read();
-    const timed = new Promise<{ done: true; value: undefined }>((resolve) =>
-      setTimeout(() => resolve({ done: true, value: undefined }), 250),
-    );
-    const { done, value } = await Promise.race([chunkP, timed]);
-    if (value) {
+  };
+
+  // If onReady doesn't depend on prior frames, fire it immediately after
+  // subscribe has had a tick (the snapshot frames satisfy readyAfter anyway).
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const frames = buffer.split("\n\n");
       buffer = frames.pop() ?? "";
       for (const frame of frames) {
         const trimmed = frame.trim();
+        if (trimmed === "") continue;
         if (trimmed.startsWith(":")) {
           sawHeartbeat = true;
           continue;
         }
-        const dataLine = trimmed
-          .split("\n")
-          .find((l) => l.startsWith("data:"));
+        const dataLine = trimmed.split("\n").find((l) => l.startsWith("data:"));
         if (dataLine) {
           events.push(JSON.parse(dataLine.slice("data:".length).trim()) as WireEvent);
         }
       }
+      await maybeFireReady();
+      if (predicate(events)) break;
     }
-    if (predicate(events)) break;
-    if (done && !value) {
-      // racer fired (no chunk in 250ms); loop to re-check predicate/deadline.
-      continue;
-    }
+  } finally {
+    clearTimeout(deadline);
   }
 
   return { events, sawHeartbeat, cancel };
@@ -192,10 +203,11 @@ describe("GET /app/api/drops/:dropId/events (issue #16)", () => {
 
     const { events, cancel } = await readFrames(
       res,
-      (evs) => evs.filter((e) => e.live === true).length >= 3,
+      // snapshot is 1 asset_update + 1 drop_state, then 3 live updates.
+      (evs) => evs.filter((e) => e.type === "asset_update").length >= 4,
       {
+        readyAfter: 2,
         onReady: async () => {
-          // Tag live (post-snapshot) frames so we can ignore the initial state.
           for (const type of [
             "asset.bg-removal.started",
             "asset.bg-removal.completed",
@@ -211,12 +223,12 @@ describe("GET /app/api/drops/:dropId/events (issue #16)", () => {
     );
     await cancel();
 
-    // Drop the initial snapshot (assetId === asset.id with UPLOADED), keep the
-    // three streamed updates in arrival order.
+    // First asset_update is the snapshot (UPLOADED); the rest are the streamed
+    // updates in arrival order.
     const streamed = events
       .filter((e) => e.type === "asset_update" && e.assetId === asset.id)
       .map((e) => e.pipelineStatus);
-    expect(streamed.slice(-3)).toEqual(["BG_REMOVING", "BG_REMOVED", "CLASSIFIED"]);
+    expect(streamed).toEqual(["UPLOADED", "BG_REMOVING", "BG_REMOVED", "CLASSIFIED"]);
   });
 
   it("includes a signed processedUrl on the BG_REMOVED event", async () => {
@@ -234,6 +246,7 @@ describe("GET /app/api/drops/:dropId/events (issue #16)", () => {
       res,
       (evs) => evs.some((e) => e.pipelineStatus === "BG_REMOVED"),
       {
+        readyAfter: 2,
         onReady: async () => {
           await publish(
             {
@@ -269,6 +282,7 @@ describe("GET /app/api/drops/:dropId/events (issue #16)", () => {
       res,
       (evs) => evs.filter((e) => e.type === "drop_state").length >= 2,
       {
+        readyAfter: 1,
         onReady: async () => {
           await publish(
             {
