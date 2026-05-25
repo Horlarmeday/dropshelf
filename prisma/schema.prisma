@@ -149,6 +149,11 @@ model Drop {
   // Shopify Product GIDs locked into this drop.
   scopedProductIds String[] @default([])
 
+  // Set from the Processing screen "Email me when done" affordance (#16). The
+  // actual transactional email send is a later emails slice; this issue only
+  // persists the merchant's intent.
+  emailWhenDone Boolean @default(false)
+
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   completedAt DateTime?
@@ -224,7 +229,7 @@ model Binding {
   finalVariantShopifyId String?
   finalRole             BindingRole?
 
-  reviewState       BindingReviewState  @default(AUTO_BOUND)
+  reviewState       BindingReviewState   @default(AUTO_BOUND)
   // Why this binding is PENDING_REVIEW, when the reason is not merely
   // low VLM confidence. Set by the worker (issue #15 — LOW_MATTING_CONFIDENCE
   // for a poor/degenerate matte); surfaced in the Review Queue by #18. Null
