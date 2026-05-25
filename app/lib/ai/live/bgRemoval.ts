@@ -67,14 +67,20 @@ const DEGENERATE_HIGH = 0.98;
 
 // fal.ai BiRefNet billing is per COMPUTE-SECOND ($0.00111/s, verified via the
 // fal pricing API), not flat per-image — a typical matte runs a few seconds, so
-// ~$0.002–0.005/call. Photoroom is ~$0.02/call. We accrue a flat estimate in
-// integer cents (rounded up so we never under-bill the merchant's credit
-// accounting); a later cost-reconciliation pass (#27) trues this up against the
-// fal billing API's per-request `billable_units`. (The credit charged to the
-// merchant is always exactly 1 credit regardless — costCents is internal cost
-// tracking, not the merchant price.)
+// ~$0.002–0.005/call. We accrue a flat estimate in integer cents (rounded up so
+// we never under-bill the merchant's credit accounting); a later cost-
+// reconciliation pass (#27) trues this up against the fal billing API's
+// per-request `billable_units`. (The credit charged to the merchant is always
+// exactly 1 credit regardless — costCents is internal cost tracking, not the
+// merchant price.)
 const FALAI_COST_CENTS = 1; // ~$0.002–0.005/call → 1¢ estimate for cost tracking.
-const PHOTOROOM_COST_CENTS = 2; // ~$0.02/call → 2¢.
+// Photoroom fallback hits the v2 `/edit` (Image Editing API) endpoint — the only
+// Photoroom path that pulls a remote R2 URL (v1 remove-bg is POST-only multipart,
+// which would force bytes through Fly). Photoroom bills v2 `/edit` at its API
+// "Plus" tier = $0.10/call (verified May 2026; NOT the $0.02 Basic remove-bg
+// rate). The fallback is the single most expensive op in the pipeline, so its
+// fire-rate dominates blended per-image cost. See ADR 0004 amendment.
+const PHOTOROOM_COST_CENTS = 10; // v2 /edit Plus tier → $0.10/call → 10¢.
 
 // ─────────────────────────────────────────────────────────────────────────
 // Dependency seam — production wires fal.ai + Photoroom HTTP + real sharp/R2;

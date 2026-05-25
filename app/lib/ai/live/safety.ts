@@ -83,9 +83,11 @@ function costFromUsage(usage: { inputTokens: number; outputTokens: number }): nu
   const dollars =
     (usage.inputTokens / 1_000_000) * GEMINI_INPUT_COST_PER_MTOK +
     (usage.outputTokens / 1_000_000) * GEMINI_OUTPUT_COST_PER_MTOK;
-  // Round up but allow 0 for an empty-usage (e.g. a hard safety block before
-  // any tokens were generated).
-  return Math.ceil(dollars * 100);
+  // Floor at 1¢ so a real call always accrues cost — the safety call sends the
+  // image (prompt tokens are spent) even when Gemini's filter hard-blocks before
+  // generating output. Matches the VLM adapter's `Math.max(1, …)` floor so the
+  // ledger is coherent across stages.
+  return Math.max(1, Math.ceil(dollars * 100));
 }
 
 export class LiveSafetyAdapter implements SafetyAdapter {
