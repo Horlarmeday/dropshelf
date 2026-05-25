@@ -35,11 +35,7 @@
 import { fal } from "@fal-ai/client";
 
 import { idempotencyKey } from "../../idempotency/index";
-import {
-  putObject as realPutObject,
-  signGet as realSignGet,
-  processedKey,
-} from "../../r2/storage";
+import { putObject as realPutObject, signGet as realSignGet } from "../../r2/storage";
 import { getFalaiLimiter, getPhotoroomLimiter, type ProviderLimiter } from "../rate-limit";
 import { ProviderError } from "../errors";
 import type { BgRemovalAdapter, BrandCanvas } from "../types";

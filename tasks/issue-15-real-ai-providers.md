@@ -66,4 +66,24 @@ sanctioned contract amendment (`BgRemovalAdapter` return grows `mattingConfidenc
 - [ ] Open PR (do not merge).
 
 ## Review section
-(to be filled on completion)
+
+### Implemented
+- Idempotency keys (strict TDD, red→green), per-provider bottleneck limiters (fake clock).
+- `BgRemovalAdapter` return widened (`mattingConfidence`, `degenerateMask`); mock updated; `ProviderError`; `BindingReviewReason` enum + nullable `Binding.reviewReason` migration (additive).
+- `LiveBgRemovalAdapter` (fal.ai BiRefNet → alpha heuristic → Photoroom fallback → confidence/degeneracy → sharp composite → putObject), `LiveVlmAdapter` (Gemini + OpenAI breaker, hand-validated structured output), `LiveSafetyAdapter` (Gemini filter).
+- Low-matting routing in both handlers; degenerate short-circuits the VLM; credit debit fires on all review paths.
+- Resolver per-stage overrides; `putObject` R2 helper; `.env.example`; weekly golden-set workflow (no PR trigger) + fixtures/runner.
+
+### Verification (all green)
+- `pnpm test:unit` 372/372; `pnpm test:integration` 194/194 (incl. keystone tracer 7/7, bg-removal 12/12, classify 8/8).
+- `pnpm typecheck` clean; my files lint-clean (3 pre-existing lint errors on main untouched: shopifyBind.ts, UploadController.test.ts, seed.ts).
+- Greps clean (no AI_PROVIDER reads outside index.ts except test-harness writes; no Prisma/BullMQ in live adapters; no console.log in ai/idempotency).
+- TDD discipline visible: `(red)` test commits precede `(green)` impls for idempotency + rate-limit.
+- No-key-leak guard proven (injected a leak, test failed, reverted).
+
+### HITL remaining (documented in PR)
+- Live smoke runs (real keys), Photoroom-fallback smoke, low-matting-review smoke, safety-reject smoke — require API keys + Fly secrets, run by the human.
+- Golden-set images: `images/` is `.gitkeep`-seeded; the human adds real photos + fills manifest `expect` values.
+
+### Environment note
+- Local `.env` has `AI_PROVIDER_SHOPIFY_BIND=live` (for #14 manual smoke); it leaks into integration tests via dotenv and must be `mock` for the suite. Run `AI_PROVIDER_SHOPIFY_BIND=mock pnpm test:integration`. Not a code issue (CI has no such `.env`).

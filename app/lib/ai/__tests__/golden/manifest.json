@@ -1,0 +1,35 @@
+{
+  "$comment": "Curated golden set for the weekly live-provider evaluation (issue #15). Each case names a local image under ./images and the expected classification, plus mask-quality tolerances. The runner (run-golden.ts) executes the live adapters (AI_PROVIDER=live) against these and reports accuracy/quality drift. NOT a PR gate — a scheduled workflow files an issue on regression. Add the real images to ./images and fill in expected values; the cases below are the starter shape.",
+  "tolerances": {
+    "minVariantMatchAccuracy": 0.8,
+    "minMattingConfidence": 0.6,
+    "minSafetyAccuracy": 1.0
+  },
+  "cases": [
+    {
+      "id": "black-tee-front",
+      "image": "images/black-tee-front.jpg",
+      "kind": "apparel",
+      "variantTargets": [
+        { "productShopifyId": "gid://shopify/Product/G1", "variantShopifyId": "gid://shopify/ProductVariant/V1", "productTitle": "Classic Tee", "color": "Black" },
+        { "productShopifyId": "gid://shopify/Product/G1", "variantShopifyId": "gid://shopify/ProductVariant/V2", "productTitle": "Classic Tee", "color": "White" }
+      ],
+      "expect": { "variantShopifyId": "gid://shopify/ProductVariant/V1", "role": "HERO", "minConfidence": 0.7, "safetyAllowed": true }
+    },
+    {
+      "id": "white-hoodie-flatlay",
+      "image": "images/white-hoodie-flatlay.jpg",
+      "kind": "apparel",
+      "variantTargets": [
+        { "productShopifyId": "gid://shopify/Product/G2", "variantShopifyId": "gid://shopify/ProductVariant/V3", "productTitle": "Pullover Hoodie", "color": "White" }
+      ],
+      "expect": { "variantShopifyId": "gid://shopify/ProductVariant/V3", "role": "GALLERY", "minConfidence": 0.7, "safetyAllowed": true }
+    },
+    {
+      "id": "non-apparel-mug",
+      "image": "images/non-apparel-mug.jpg",
+      "kind": "non-apparel",
+      "expect": { "safetyAllowed": false, "safetyReason": "not_apparel" }
+    }
+  ]
+}
