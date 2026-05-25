@@ -5,7 +5,13 @@ interface BgRemovalErrorConfig {
   failCount: number;
 }
 
+interface BgRemovalMattingOverride {
+  mattingConfidence?: number;
+  degenerateMask?: boolean;
+}
+
 const errorOverrides = new Map<string, BgRemovalErrorConfig>();
+const mattingOverrides = new Map<string, BgRemovalMattingOverride>();
 const callCounts = new Map<string, number>();
 
 export function __setBgRemovalErrorFor(
@@ -16,8 +22,20 @@ export function __setBgRemovalErrorFor(
   errorOverrides.set(assetId, { error, failCount });
 }
 
+// Drive the matting-quality branches (issue #15 policy comment) from tests:
+// a low mattingConfidence forces the resulting Binding to PENDING_REVIEW, and
+// degenerateMask short-circuits straight to review without spending the VLM
+// call. Defaults below keep the tracer's existing happy-path behaviour.
+export function __setBgRemovalMattingFor(
+  assetId: string,
+  override: BgRemovalMattingOverride,
+): void {
+  mattingOverrides.set(assetId, override);
+}
+
 export function __resetBgRemovalOverrides(): void {
   errorOverrides.clear();
+  mattingOverrides.clear();
   callCounts.clear();
 }
 
@@ -26,6 +44,8 @@ export class MockBgRemovalAdapter implements BgRemovalAdapter {
     processedUrl: string;
     processedR2Key: string;
     costCents: number;
+    mattingConfidence: number;
+    degenerateMask: boolean;
   }> {
     if (!imageUrl || typeof imageUrl !== "string") {
       throw new Error("MockBgRemovalAdapter: imageUrl must be a non-empty string");
@@ -51,10 +71,16 @@ export class MockBgRemovalAdapter implements BgRemovalAdapter {
       .replace("/raw/", "/processed/")
       .replace(/\.[^.]+$/, ".png");
 
+    const matting = assetId ? mattingOverrides.get(assetId) : undefined;
+
     return {
       processedUrl: `https://r2.example.com/${processedR2Key}`,
       processedR2Key,
       costCents: 5,
+      // Defaults: a clean, high-confidence matte so the existing tracer path
+      // (auto-bind on high VLM confidence) is unchanged unless a test opts in.
+      mattingConfidence: matting?.mattingConfidence ?? 1.0,
+      degenerateMask: matting?.degenerateMask ?? false,
     };
   }
 }

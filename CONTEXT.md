@@ -144,7 +144,8 @@ Single `package.json`, single `tsconfig.json`. No workspaces. Two Fly apps deplo
 
 ### Upload & byte handoff
 - Browser uploads photos **directly to R2** via short-lived presigned PUT URLs. Fly never sees the upload bytes.
-- Worker passes a **signed R2 GET URL** to AI providers (fal.ai/Replicate/Gemini); providers fetch from R2 directly. Bytes never traverse Fly in the happy path.
+- Worker passes a **signed R2 GET URL** to providers that fetch URLs server-side — fal.ai/Replicate (matting), Photoroom v2 edit (BG-removal fallback), OpenAI (VLM fallback), and Shopify. Those bytes never traverse Fly.
+- **Exception — Gemini (safety + VLM primary):** the Gemini Developer API does NOT fetch remote URLs (`fileData.fileUri` accepts only Files API / GCS URIs — a signed R2 URL returns 400). So the worker fetches the bytes, **downscales** them (≤1568px, `VLM_MAX_IMAGE_EDGE`), and sends them **inline as base64**. For the two Gemini stages, image bytes DO traverse the worker — bounded by the downscale. `sharp` compositing in BG-removal is likewise a local-bytes step.
 - Worker pushes to Shopify CDN via `stagedUploadsCreate` with a signed R2 URL; Shopify pulls from R2.
 
 ### Data flow pattern

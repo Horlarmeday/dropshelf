@@ -17,6 +17,15 @@ export interface BgRemovalAdapter {
     processedUrl: string;
     processedR2Key: string;
     costCents: number;
+    // #13-contract amendment (issue #15, policy comment): the BG-removal stage
+    // now reports the *quality* of the matte so the worker can route a
+    // low-confidence or degenerate result to review instead of silently
+    // auto-binding. The adapter stays pure — it reports these two values; the
+    // bg-removal worker owns the PENDING_REVIEW / LOW_MATTING_CONFIDENCE
+    // routing. Photoroom being invoked does NOT by itself mean low confidence:
+    // the score reflects the *final* mask quality (primary or Photoroom).
+    mattingConfidence: number; // 0..1; quality of the final mask.
+    degenerateMask: boolean; // mask empty / near-empty / near-full coverage.
   }>;
 }
 

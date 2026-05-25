@@ -173,10 +173,19 @@ export async function classifyProcessor(
       throw err;
     }
 
+    // Low-matting precedence (issue #15 policy comment): when the bg-removal
+    // worker flagged a low-confidence (non-degenerate) matte, the resulting
+    // binding is forced to PENDING_REVIEW with reviewReason
+    // LOW_MATTING_CONFIDENCE even when the VLM matched confidently — a poor
+    // cutout shouldn't auto-bind however sure the VLM is. LOW_MATTING_CONFIDENCE
+    // takes precedence over a plain low-VLM-confidence review (#18 surfaces
+    // whichever reason is set).
+    const lowMatting = job.data.lowMattingConfidence === true;
     const reviewState =
-      vlmResult.confidence >= VLM_AUTO_BIND_CONFIDENCE
-        ? "AUTO_BOUND"
-        : "PENDING_REVIEW";
+      lowMatting || vlmResult.confidence < VLM_AUTO_BIND_CONFIDENCE
+        ? "PENDING_REVIEW"
+        : "AUTO_BOUND";
+    const reviewReason = lowMatting ? "LOW_MATTING_CONFIDENCE" : null;
 
     // Create Binding row and transition asset in one transaction.
     await prisma.$transaction(async (tx) => {
@@ -193,6 +202,7 @@ export async function classifyProcessor(
           finalVariantShopifyId: vlmResult.variantShopifyId,
           finalRole: vlmResult.role,
           reviewState,
+          reviewReason,
           altText: vlmResult.altText,
         },
       });

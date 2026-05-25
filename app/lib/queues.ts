@@ -43,6 +43,15 @@ export interface ClassifyJobData {
   cutoutR2Key: string;
   dropId: string;
   shopId: string;
+  // Set by the bg-removal worker when the final matte scored below
+  // MATTING_REVIEW_THRESHOLD but wasn't degenerate (issue #15 policy comment).
+  // The classify worker still runs the VLM (the cutout is usable enough to
+  // attempt a match) but forces the resulting Binding to PENDING_REVIEW with
+  // reviewReason LOW_MATTING_CONFIDENCE regardless of VLM confidence. Carried
+  // in job data (not an Asset column) to avoid a second migration; the
+  // degenerate case never enqueues classify at all, so this only flags the
+  // non-degenerate low-confidence path.
+  lowMattingConfidence?: boolean;
 }
 
 export interface BindShopifyJobData {

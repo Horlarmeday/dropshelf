@@ -39,6 +39,8 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1051.0",
     "@aws-sdk/s3-request-presigner": "^3.1051.0",
+    "@fal-ai/client": "1.10.1",
+    "@google/genai": "1.30.0",
     "@prisma/client": "^6.16.3",
     "@react-router/dev": "^7.12.0",
     "@react-router/fs-routes": "^7.12.0",
@@ -47,16 +49,19 @@
     "@shopify/app-bridge-react": "^4.2.4",
     "@shopify/shopify-app-react-router": "^1.1.0",
     "@shopify/shopify-app-session-storage-prisma": "^9.0.0",
+    "bottleneck": "2.19.5",
     "bullmq": "^5.76.10",
     "i18next": "^26.2.0",
     "ioredis": "^5.10.1",
     "isbot": "^5.1.31",
+    "openai": "6.39.0",
     "pino": "^10.3.1",
     "prisma": "^6.16.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-i18next": "^17.0.8",
     "react-router": "^7.12.0",
+    "sharp": "0.34.4",
     "tsx": "4.21.0",
     "vite-tsconfig-paths": "^5.1.4"
   },
@@ -90,6 +95,11 @@
   ],
   "overrides": {
     "p-map": "^4.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "sharp"
+    ]
   },
   "author": "mahmudaj"
 }
