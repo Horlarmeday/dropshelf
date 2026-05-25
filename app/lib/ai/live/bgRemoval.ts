@@ -3,24 +3,24 @@
 // Implements the BgRemovalAdapter contract from #13 (widened in #15 to report
 // matting quality). The ADR 0004 pipeline runs as one `remove(imageUrl,
 // canvas)` call:
-//   1. sharp resize/normalize  — pull raw bytes from the signed R2 URL into the
-//      process and normalize. (Byte-handoff exception: the *matting model*
-//      pulls from R2, but sharp legitimately needs local bytes.)
-//   2. Serverless matting       — fal.ai running BiRefNet. The provider pulls
-//      the image from R2 via the signed URL; we receive the matted RGBA cutout
-//      bytes. Wrapped in the fal.ai concurrency limiter. The idempotency key
-//      `${assetId}:bg-removal` rides as the provider idempotency header.
-//   3. Quality heuristic        — alpha-channel coverage on the cutout decides
+//   1. Serverless matting       — fal.ai running BiRefNet. The provider pulls
+//      the image from R2 via the signed URL (the model handles input sizing
+//      internally, so no source bytes traverse this process for the matte) and
+//      we receive the matted RGBA cutout bytes. Wrapped in the fal.ai
+//      concurrency limiter. The idempotency key `${assetId}:bg-removal` rides
+//      as the provider idempotency header.
+//   2. Quality heuristic        — alpha-channel coverage on the cutout decides
 //      whether the primary mask is good enough.
-//   4. Photoroom fallback       — invoked (TPS-limited) when the primary mask
+//   3. Photoroom fallback       — invoked (TPS-limited) when the primary mask
 //      is low-quality OR the primary errored. We keep whichever mask scores
 //      higher. Photoroom being invoked does NOT by itself mean low confidence.
-//   5. Confidence + degeneracy  — score the FINAL mask (mattingConfidence 0..1,
+//   4. Confidence + degeneracy  — score the FINAL mask (mattingConfidence 0..1,
 //      degenerateMask). The worker — not this adapter — owns the review
 //      routing; the adapter only reports quality (stays pure: no Prisma/BullMQ).
-//   6. sharp composite          — composite the matted subject onto the Brand
-//      Canvas (hex fill or pulled canvas image), finalize to PNG.
-//   7. putObject                — upload the composed PNG to the processed key.
+//   5. sharp composite          — composite the matted subject onto the Brand
+//      Canvas (hex fill or pulled canvas image), finalize to PNG. This is the
+//      ONE local-bytes step: sharp pulls the cutout + canvas to compose them.
+//   6. putObject                — upload the composed PNG to the processed key.
 //
 // Provider choice: fal.ai + BiRefNet (lower observed cold-start latency than
 // Replicate; idempotency header supported). Replicate sits behind the same
@@ -86,7 +86,6 @@ export interface MattingResult {
 // All raw/canvas byte fetching lives inside the transports + this surface (the
 // adapter core issues no `fetch` itself), so tests never touch the network.
 export interface SharpSurface {
-  resizeNormalize(bytes: Uint8Array): Promise<Uint8Array>;
   alphaCoverageFraction(cutoutBytes: Uint8Array): Promise<number>;
   // canvas is a hex fill or a signed canvas-image URL; the real surface fetches
   // the canvas image, the fake ignores the URL and returns a stub PNG.
@@ -187,12 +186,11 @@ export class LiveBgRemovalAdapter implements BgRemovalAdapter {
     const idemKey = idempotencyKey({ assetId, stage: "bg-removal" });
     const procKey = deriveProcessedKey(imageUrl);
 
-    // Step 1: sharp resize/normalize (pull raw bytes locally).
-    // (The matting model itself pulls from R2 via the signed URL — we don't
-    // forward bytes to it.)
     let costCents = 0;
 
-    // Step 2: primary matting via fal.ai (concurrency-limited).
+    // Step 1: primary matting via fal.ai (concurrency-limited). The model pulls
+    // the source from R2 via the signed URL and handles input sizing itself, so
+    // no source bytes traverse this process for the matte.
     let cutoutBytes: Uint8Array | null = null;
     let primaryError: ProviderError | null = null;
     try {
@@ -206,11 +204,11 @@ export class LiveBgRemovalAdapter implements BgRemovalAdapter {
       log(`bg-removal: primary matting failed (${primaryError.statusCode}); evaluating fallback`);
     }
 
-    // Step 3: quality heuristic on the primary mask.
+    // Step 2: quality heuristic on the primary mask.
     let coverage = cutoutBytes ? await deps.sharp.alphaCoverageFraction(cutoutBytes) : 0;
     let confidence = cutoutBytes ? confidenceFromCoverage(coverage) : 0;
 
-    // Step 4: Photoroom fallback — on primary error OR a low-quality primary
+    // Step 3: Photoroom fallback — on primary error OR a low-quality primary
     // mask. Keep whichever mask scores higher.
     const needsFallback = primaryError !== null || confidence < FALLBACK_CONFIDENCE_THRESHOLD;
     if (needsFallback) {
@@ -253,14 +251,15 @@ export class LiveBgRemovalAdapter implements BgRemovalAdapter {
       throw new ProviderError("matting produced no cutout", primaryError?.statusCode ?? 502, "bg-removal");
     }
 
+    // Step 4: confidence + degeneracy assessment on the FINAL mask.
     const mattingConfidence = confidence;
     const degenerateMask = isDegenerate(coverage);
 
-    // Step 6: composite onto the Brand Canvas. Even a degenerate mask gets a
+    // Step 5: composite onto the Brand Canvas. Even a degenerate mask gets a
     // best-effort composite so the merchant has something to review.
     const composedBytes = await this.composite(deps, cutoutBytes, canvas);
 
-    // Step 7: upload the composed PNG to the processed key.
+    // Step 6: upload the composed PNG to the processed key.
     await deps.putObject(procKey, composedBytes, "image/png");
     const processedUrl = await deps.signGet(procKey, { ttlSeconds: 3600 });
 
@@ -411,15 +410,6 @@ const defaultPhotoroomTransport: LiveBgRemovalDeps["photoroomTransport"] = async
 // so the unit-test process (which never touches sharp) doesn't load the native
 // binary.
 const defaultSharpSurface: SharpSurface = {
-  async resizeNormalize(bytes) {
-    const { default: sharp } = await import("sharp");
-    return new Uint8Array(
-      await sharp(Buffer.from(bytes))
-        .resize(2048, 2048, { fit: "inside", withoutEnlargement: true })
-        .toFormat("png")
-        .toBuffer(),
-    );
-  },
   async alphaCoverageFraction(cutoutBytes) {
     const { default: sharp } = await import("sharp");
     // Sum the alpha channel and divide by the max possible (255 * pixels).

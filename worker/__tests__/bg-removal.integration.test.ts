@@ -93,10 +93,9 @@ function makeDeps(opts: {
       if (opts.photoroom) return opts.photoroom();
       return { cutoutBytes: cutout(60, "pr"), costCents: 6 };
     },
-    // Fake sharp surface: resize/normalize is a no-op passthrough; alpha
-    // coverage is read from the cutout sentinel; composite returns a PNG buffer.
+    // Fake sharp surface: alpha coverage is read from the cutout sentinel;
+    // composite returns a PNG buffer.
     sharp: {
-      resizeNormalize: async (bytes: Uint8Array) => bytes,
       alphaCoverageFraction: async (bytes: Uint8Array) => coverageOf(bytes) / 100,
       compositeOnCanvas: async () => Buffer.from("composited-png"),
     },
