@@ -33,11 +33,12 @@ const GEMINI_MODEL = "gemini-2.5-flash";
 const OPENAI_MODEL = "gpt-4o-mini";
 
 // Token-derived cost (integer cents, rounded up so we never under-bill).
-// Gemini 2.5 Flash pricing ~$0.075/1M input, ~$0.30/1M output tokens at the
-// time of integration. A typical 1024² classify call is well under 1¢; we
-// round up to 1¢ minimum so a real call always accrues a non-zero cost.
-const GEMINI_INPUT_COST_PER_MTOK = 0.075;
-const GEMINI_OUTPUT_COST_PER_MTOK = 0.3;
+// gemini-2.5-flash pricing (verified against ai.google.dev/gemini-api/docs/pricing):
+// $0.30/1M input (text/image/video), $2.50/1M output. (The earlier $0.075/$0.30
+// figures were the legacy gemini-1.5-flash rates.) A typical 1024² classify call
+// is well under 1¢; we round up to 1¢ minimum so a real call always accrues cost.
+const GEMINI_INPUT_COST_PER_MTOK = 0.3;
+const GEMINI_OUTPUT_COST_PER_MTOK = 2.5;
 const OPENAI_INPUT_COST_PER_MTOK = 0.15;
 const OPENAI_OUTPUT_COST_PER_MTOK = 0.6;
 
@@ -293,10 +294,17 @@ const defaultGeminiTransport: LiveVlmDeps["geminiTransport"] = async (req) => {
   if (!key) throw new ProviderError("GEMINI_API_KEY not set", 503, "gemini");
   const ai = new GoogleGenAI({ apiKey: key });
   try {
+    // The Gemini Developer API does NOT fetch arbitrary HTTPS URLs via
+    // fileData.fileUri (that field is for Files API / GCS URIs only — a signed
+    // R2 URL returns 400 "Cannot fetch content from the provided URL", verified
+    // against the live API). So we fetch the bytes from R2 ourselves and send
+    // them inline as base64. This is the one place VLM source bytes traverse
+    // this process; the OpenAI fallback below still passes URLs (OpenAI fetches
+    // them server-side).
     const parts = [
       { text: req.prompt },
-      { fileData: { fileUri: req.imageUrl, mimeType: "image/png" } },
-      ...req.colorRefUrls.map((url) => ({ fileData: { fileUri: url, mimeType: "image/png" } })),
+      await fetchInlineImagePart(req.imageUrl),
+      ...(await Promise.all(req.colorRefUrls.map((url) => fetchInlineImagePart(url)))),
     ];
     const response = await ai.models.generateContent({
       model: GEMINI_MODEL,
@@ -358,6 +366,59 @@ const defaultOpenaiTransport: LiveVlmDeps["openaiTransport"] = async (req) => {
     throw toProviderError(err, "openai");
   }
 };
+
+// Longest-edge cap for images handed to Gemini. Gemini tiles images at ~768px
+// and variant classification needs no more than ~1568px, so sending a
+// full-resolution original (up to the 50 MB upload cap) only wastes memory,
+// tokens, and egress. Downscaling here bounds the worker's transient memory to
+// ~(concurrency × a few hundred KB × ~4) instead of ~(concurrency × 50 MB × 4).
+// Override with VLM_MAX_IMAGE_EDGE if a golden-set regression ever needs more.
+const DEFAULT_MAX_IMAGE_EDGE = 1568;
+
+function maxImageEdge(): number {
+  const raw = process.env.VLM_MAX_IMAGE_EDGE;
+  if (raw === undefined || raw === "") return DEFAULT_MAX_IMAGE_EDGE;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_MAX_IMAGE_EDGE;
+}
+
+// Fetch image bytes from a (signed R2) URL, downscale to the model's effective
+// resolution, and wrap them as a Gemini inlineData part. Gemini's
+// fileData.fileUri can't pull an external URL, so source bytes must be sent
+// inline. Downscaling happens here (not pipeline-wide) — the original raw in R2
+// is untouched; bg-removal still mattes at full resolution. withoutEnlargement
+// makes the resize a no-op for already-small color-ref swatches. If the resize
+// fails (corrupt/odd image), we log and fall back to the original bytes rather
+// than turn a classifiable image into an avoidable provider error.
+async function fetchInlineImagePart(
+  url: string,
+  log: (line: string) => void = () => {},
+): Promise<{ inlineData: { data: string; mimeType: string } }> {
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch (err) {
+    throw toProviderError(err, "gemini");
+  }
+  if (!res.ok) {
+    throw new ProviderError(`fetch ${res.status} for image`, res.status, "gemini");
+  }
+  const original = Buffer.from(await res.arrayBuffer());
+  const edge = maxImageEdge();
+  try {
+    const { default: sharp } = await import("sharp");
+    const resized = await sharp(original)
+      .resize(edge, edge, { fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    return { inlineData: { data: resized.toString("base64"), mimeType: "image/jpeg" } };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log(`vlm: image resize failed (${message}); sending original bytes`);
+    const mimeType = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
+    return { inlineData: { data: original.toString("base64"), mimeType } };
+  }
+}
 
 function safeJsonParse(text: string): unknown {
   try {

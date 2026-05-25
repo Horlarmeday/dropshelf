@@ -24,9 +24,15 @@ import { getGeminiLimiter, type ProviderLimiter } from "../rate-limit";
 import { ProviderError } from "../errors";
 import type { SafetyAdapter } from "../types";
 
-const GEMINI_MODEL = "gemini-2.5-flash";
-const GEMINI_INPUT_COST_PER_MTOK = 0.075;
-const GEMINI_OUTPUT_COST_PER_MTOK = 0.3;
+// gemini-2.5-flash-lite: the cheapest multimodal model in the 2.5 family. The
+// safety gate is a trivial two-boolean image classification (apparel? safe?),
+// so the lite tier is ample — no need for full flash here. It runs on every
+// uploaded asset before any other spend, so the lower rate matters at volume.
+const GEMINI_MODEL = "gemini-2.5-flash-lite";
+// gemini-2.5-flash-lite pricing (verified against ai.google.dev/gemini-api/docs/pricing):
+// $0.10/1M input (text/image/video), $0.40/1M output.
+const GEMINI_INPUT_COST_PER_MTOK = 0.1;
+const GEMINI_OUTPUT_COST_PER_MTOK = 0.4;
 
 export const SAFETY_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -134,11 +140,69 @@ function toProviderError(err: unknown, provider: string): ProviderError {
   return new ProviderError(message, status, provider);
 }
 
+// Longest-edge cap for the image handed to Gemini. Gemini tiles images at
+// ~768px and a classify-grade verdict needs no more than ~1568px, so sending a
+// full-resolution original (up to the 50 MB upload cap) only wastes memory,
+// tokens, and egress. Downscaling here bounds the worker's transient memory to
+// ~(concurrency × a few hundred KB × ~4) instead of ~(concurrency × 50 MB × 4).
+// Override with VLM_MAX_IMAGE_EDGE if a golden-set regression ever needs more.
+const DEFAULT_MAX_IMAGE_EDGE = 1568;
+
+function maxImageEdge(): number {
+  const raw = process.env.VLM_MAX_IMAGE_EDGE;
+  if (raw === undefined || raw === "") return DEFAULT_MAX_IMAGE_EDGE;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_MAX_IMAGE_EDGE;
+}
+
+// Fetch image bytes from a (signed R2) URL, downscale to the model's effective
+// resolution, and wrap them as a Gemini inlineData part. Gemini's
+// fileData.fileUri can't pull an external URL, so source bytes must be sent
+// inline. Downscaling happens here (not pipeline-wide) — the original raw in R2
+// is untouched; bg-removal still mattes at full resolution. If the resize
+// fails (corrupt/odd image), we log and fall back to the original bytes rather
+// than turn a classifiable image into a permanent reject.
+async function fetchInlineImagePart(
+  url: string,
+  log: (line: string) => void = () => {},
+): Promise<{ inlineData: { data: string; mimeType: string } }> {
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch (err) {
+    throw toProviderError(err, "safety");
+  }
+  if (!res.ok) {
+    throw new ProviderError(`fetch ${res.status} for image`, res.status, "safety");
+  }
+  const original = Buffer.from(await res.arrayBuffer());
+  const edge = maxImageEdge();
+  try {
+    const { default: sharp } = await import("sharp");
+    const resized = await sharp(original)
+      .resize(edge, edge, { fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    return { inlineData: { data: resized.toString("base64"), mimeType: "image/jpeg" } };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log(`safety: image resize failed (${message}); sending original bytes`);
+    const mimeType = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
+    return { inlineData: { data: original.toString("base64"), mimeType } };
+  }
+}
+
 const defaultTransport: LiveSafetyDeps["transport"] = async (req) => {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new ProviderError("GEMINI_API_KEY not set", 503, "safety");
   const ai = new GoogleGenAI({ apiKey: key });
   try {
+    // The Gemini Developer API does NOT fetch arbitrary HTTPS URLs via
+    // fileData.fileUri (that field is for Files API / GCS URIs only — a signed
+    // R2 URL returns 400 "Cannot fetch content from the provided URL", verified
+    // against the live API). So we fetch the bytes from R2 ourselves and send
+    // them inline as base64.
+    const imagePart = await fetchInlineImagePart(req.imageUrl);
     const response = await ai.models.generateContent({
       model: GEMINI_MODEL,
       contents: [
@@ -148,7 +212,7 @@ const defaultTransport: LiveSafetyDeps["transport"] = async (req) => {
             {
               text: "Is the main subject of this image an apparel/clothing product? Answer isApparel and isSafe (safe-for-work, not graphic/violent).",
             },
-            { fileData: { fileUri: req.imageUrl, mimeType: "image/png" } },
+            imagePart,
           ],
         },
       ],
