@@ -7,7 +7,7 @@ import {
   resolveConcurrency,
   type QueueName,
 } from "./queues/index.js";
-import { runWithJobLogger } from "./lib/jobLogger.js";
+import { runWithJobLogger } from "./lib/jobLogger";
 
 // DropShelf BullMQ worker entrypoint.
 //

@@ -32,6 +32,8 @@ import {
   __resetLiveSafetyDeps,
 } from "../../app/lib/ai/live/safety";
 import { ProviderError } from "../../app/lib/ai/errors";
+import { subscribe } from "../../app/lib/events/bus";
+import type { PipelineEvent } from "../lib/events";
 
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6380";
 const SECRET_KEY_SENTINEL = "FALAI_TEST_KEY_DO_NOT_LOG";
@@ -417,6 +419,17 @@ describe("bg-removal live adapter — low-matting review routing (policy comment
       photoroom: async () => ({ cutoutBytes: cutout(0, "pr"), costCents: 6 }),
     });
     __setLiveBgRemovalDeps(deps);
+
+    // Capture the bus events for this Drop. The degenerate path jumps straight
+    // to CLASSIFIED in the DB but must still emit the intermediate classify
+    // transitions, or the SSE consumer's classify stage bar never advances for
+    // these assets (issue #16, verifier finding #3).
+    const events: PipelineEvent[] = [];
+    const unsubscribe = await subscribe(
+      s.dropId,
+      (e) => events.push(e),
+      { redisUrl: TEST_REDIS_URL },
+    );
     try {
       const { classifyRuns } = await runPipeline(s, {
         withClassify: true,
@@ -433,6 +446,17 @@ describe("bg-removal live adapter — low-matting review routing (policy comment
       // VLM call must NOT have run.
       expect(classifyRuns).toBe(0);
 
+      // The classify stage transitions are emitted even though the VLM was
+      // skipped, so the live progress UI walks BG_REMOVED → CLASSIFYING →
+      // CLASSIFIED for this asset.
+      const types = events.map((e) => e.type);
+      expect(types).toContain("asset.bg-removal.completed");
+      expect(types).toContain("asset.classify.started");
+      expect(types).toContain("asset.classify.completed");
+      expect(types.indexOf("asset.classify.started")).toBeLessThan(
+        types.indexOf("asset.classify.completed"),
+      );
+
       const debits = await prisma.creditTransaction.findMany({
         where: { shopId: s.shopId, reason: "BG_REMOVAL_DEBIT", assetId: s.assetId },
       });
@@ -441,6 +465,7 @@ describe("bg-removal live adapter — low-matting review routing (policy comment
       const drop = await prisma.drop.findUniqueOrThrow({ where: { id: s.dropId } });
       expect(drop.state).toBe("PROCESSING");
     } finally {
+      await unsubscribe();
       await cleanup(s);
     }
   });
