@@ -1,9 +1,18 @@
 // useEventSource — the client SSE hook for the Processing screen (issue #16).
 //
-// Wraps the native EventSource over /app/api/drops/:dropId/events. The SSE
-// request is authenticated by the embedded-app session cookie the iframe
-// already carries (EventSource can't attach the App Bridge session-token
-// header, so we rely on the same-origin cookie — see the endpoint's auth note).
+// Wraps the native EventSource over /app/api/drops/:dropId/events. That endpoint
+// can't use authenticate.admin: a native EventSource can't set the App Bridge
+// Authorization header, and authenticate.admin 302-bounces header-less requests
+// to the auth flow (so EventSource just gets HTML and aborts). Instead, this
+// hook first fetches a short-lived signed channel token from
+// /app/api/drops/:dropId/channel-token — a normal fetch, so App Bridge's patched
+// fetch attaches the session-token header and auth Just Works — then opens the
+// EventSource with that token on the `token` query param.
+//
+// The channel token is short-lived, so a reconnect must NOT reuse a stale one.
+// This hook owns the connect cycle: it fetches a FRESH token before every
+// (re)connect and drives reconnection manually with backoff, rather than letting
+// native EventSource auto-reconnect to the same stale URL.
 //
 // Three responsibilities the page depends on:
 //   1. Parse wire events into a latest-wins map keyed by assetId, plus the
@@ -11,15 +20,15 @@
 //   2. 250ms batching: incoming events accumulate in a ref and flush to React
 //      state on a 250ms interval, so a burst of events causes ONE re-render per
 //      tick instead of one per event (PRD hard requirement).
-//   3. Reconnect state: EventSource auto-reconnects on drop; we expose
-//      `isReconnecting` that flips true only after the connection has been down
-//      for >3s (debounced) and false the moment it reopens — drives the subtle
-//      "Reconnecting…" banner.
+//   3. Reconnect state: we expose `isReconnecting` that flips true only after
+//      the connection has been down for >3s (debounced) and false the moment a
+//      stream reopens — drives the subtle "Reconnecting…" banner.
 
 import { useEffect, useRef, useState } from "react";
 
 import type { AssetPipelineStatus, DropState } from "@prisma/client";
 import type { WireEvent } from "../lib/events/wire";
+import { buildEventsUrl, channelTokenUrl } from "./eventSourceUrl";
 
 /** Per-asset live state the grid renders. */
 export interface AssetLiveState {
@@ -39,8 +48,9 @@ export interface UseEventSourceResult {
 
 const RECONNECT_GRACE_MS = 3_000;
 const BATCH_FLUSH_MS = 250;
+const RECONNECT_DELAY_MS = 1_000;
 
-export function useEventSource(url: string): UseEventSourceResult {
+export function useEventSource(dropId: string): UseEventSourceResult {
   const [assets, setAssets] = useState<ReadonlyMap<string, AssetLiveState>>(
     () => new Map(),
   );
@@ -58,13 +68,30 @@ export function useEventSource(url: string): UseEventSourceResult {
       return;
     }
 
-    const source = new EventSource(url, { withCredentials: true });
+    let cancelled = false;
+    let source: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const clearReconnectTimer = () => {
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
+    const clearGraceTimer = () => {
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+    };
+
+    // Schedule a reconnect (and arm the grace-window banner) after a failure —
+    // shared by connection drops and token-fetch failures.
+    const scheduleReconnect = () => {
+      if (cancelled) return;
+      if (!graceTimer) {
+        graceTimer = setTimeout(() => setIsReconnecting(true), RECONNECT_GRACE_MS);
+      }
+      if (!reconnectTimer) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          void connect();
+        }, RECONNECT_DELAY_MS);
       }
     };
 
@@ -92,22 +119,50 @@ export function useEventSource(url: string): UseEventSourceResult {
     const onOpen = () => {
       // Reconnected (or first connect): cancel the grace timer and clear the
       // banner immediately.
-      clearReconnectTimer();
+      clearGraceTimer();
       setIsReconnecting(false);
     };
 
     const onError = () => {
-      // EventSource auto-reconnects. Only surface the banner if we stay down
-      // past the grace window — a brief blip shouldn't flash the UI.
-      if (reconnectTimer) return;
-      reconnectTimer = setTimeout(() => {
-        setIsReconnecting(true);
-      }, RECONNECT_GRACE_MS);
+      // Tear the source down and re-mint a fresh token rather than letting
+      // native EventSource retry the same stale URL (the token may have expired,
+      // which is what dropped us).
+      if (source) {
+        source.close();
+        source = null;
+      }
+      scheduleReconnect();
     };
 
-    source.addEventListener("message", onMessage);
-    source.addEventListener("open", onOpen);
-    source.addEventListener("error", onError);
+    const connect = async (): Promise<void> => {
+      if (cancelled) return;
+      let token: string;
+      try {
+        const res = await fetch(channelTokenUrl(dropId), {
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) throw new Error(`channel-token ${res.status}`);
+        const body = (await res.json()) as { token?: unknown };
+        if (typeof body.token !== "string" || body.token === "") {
+          throw new Error("channel-token: missing token");
+        }
+        token = body.token;
+      } catch {
+        // Couldn't get a token (transient / auth still settling). Treat like a
+        // connection error: show the banner past the grace window and retry.
+        scheduleReconnect();
+        return;
+      }
+      if (cancelled) return;
+
+      const next = new EventSource(buildEventsUrl(dropId, token));
+      source = next;
+      next.addEventListener("message", onMessage);
+      next.addEventListener("open", onOpen);
+      next.addEventListener("error", onError);
+    };
+
+    void connect();
 
     // 250ms batched flush: one setState per tick when something changed.
     const flush = setInterval(() => {
@@ -118,14 +173,18 @@ export function useEventSource(url: string): UseEventSourceResult {
     }, BATCH_FLUSH_MS);
 
     return () => {
+      cancelled = true;
       clearInterval(flush);
-      clearReconnectTimer();
-      source.removeEventListener("message", onMessage);
-      source.removeEventListener("open", onOpen);
-      source.removeEventListener("error", onError);
-      source.close();
+      clearGraceTimer();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (source) {
+        source.removeEventListener("message", onMessage);
+        source.removeEventListener("open", onOpen);
+        source.removeEventListener("error", onError);
+        source.close();
+      }
     };
-  }, [url]);
+  }, [dropId]);
 
   return { assets, dropState, isReconnecting };
 }

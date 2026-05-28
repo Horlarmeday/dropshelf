@@ -13,16 +13,23 @@
 //   4. Unsubscribes + closes the dedicated Redis subscriber connection when the
 //      browser disconnects (stream cancel), so no connection leaks per tab.
 //
-// Auth: authenticate.admin resolves the embedded session from the iframe's
-// same-origin cookie (EventSource cannot attach the App Bridge session-token
-// header, so the endpoint relies on the cookie the iframe already carries). We
-// confirm the session's shop owns the Drop and 404 otherwise — never leaking
+// Auth: a native EventSource can't set the App Bridge Authorization header, and
+// authenticate.admin treats any header-less request as a "document request" —
+// it rejects on the missing shop/host query params and 302-bounces to the App
+// Bridge auth flow BEFORE it would ever read a session token from the URL (and
+// a Shopify session token expires after 60s anyway, too short for a long stream).
+// So this endpoint does NOT call authenticate.admin. Instead the client fetches
+// a short-lived signed channel token from the (normally authenticated)
+// channel-token route and passes it as `?token=`; here we verify that token's
+// HMAC, expiry, and that it was minted for THIS Drop. A bad/expired/foreign
+// token yields a clean 401 (not a 302), so EventSource fails predictably. We
+// then confirm the token's shop owns the Drop and 404 otherwise — never leaking
 // another shop's Drop existence, mirroring app.api.asset.$id.thumb-url.ts.
 
 import type { LoaderFunctionArgs } from "react-router";
 
 import prisma from "../db.server";
-import { authenticate } from "../shopify.server";
+import { verifyChannelToken } from "../lib/events/channelToken";
 import { subscribe } from "../lib/events/bus";
 import {
   carriesProcessedUrl,
@@ -46,10 +53,17 @@ function heartbeatMs(): number {
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs): Promise<Response> {
-  const { session } = await authenticate.admin(request);
   const dropId = params.dropId;
   if (!dropId) {
     return new Response("drop id required", { status: 400 });
+  }
+
+  // Verify the signed channel token (see header note). Bad/expired/missing →
+  // 401 so EventSource fails cleanly instead of following a 302 to HTML.
+  const tokenParam = new URL(request.url).searchParams.get("token");
+  const token = tokenParam ? verifyChannelToken(tokenParam) : null;
+  if (!token || token.dropId !== dropId) {
+    return new Response("unauthorized", { status: 401 });
   }
 
   const drop = await prisma.drop.findUnique({
@@ -65,8 +79,10 @@ export async function loader({ request, params }: LoaderFunctionArgs): Promise<R
     },
   });
 
-  // Don't leak existence to other shops: missing OR not-owned both 404.
-  if (!drop || drop.shop.shopifyDomain !== session.shop) {
+  // Don't leak existence to other shops: missing OR not-owned both 404. The
+  // token's shop is trusted (it was minted by the authenticated channel-token
+  // route), so we match it against the Drop's owner.
+  if (!drop || drop.shop.shopifyDomain !== token.shop) {
     return new Response("drop not found", { status: 404 });
   }
 

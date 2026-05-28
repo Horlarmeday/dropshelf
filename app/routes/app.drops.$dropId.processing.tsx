@@ -167,7 +167,7 @@ export default function ProcessingPage() {
   const navigate = useNavigate();
 
   const { assets: liveAssets, dropState, isReconnecting } = useEventSource(
-    `/app/api/drops/${data.dropId}/events`,
+    data.dropId,
   );
 
   // Elapsed time from first mount, for the linear ETA estimate.
