@@ -337,7 +337,26 @@ export async function bgRemovalProcessor(
     });
 
     // Degenerate masks already landed a review binding and skipped the VLM.
+    // The DB walked BG_REMOVED → CLASSIFYING → CLASSIFIED inside the tx, so
+    // emit the intermediate classify transitions the SSE consumer expects —
+    // otherwise the classify stage bar never advances for these assets until
+    // a reconnect snapshot corrects it.
     if (degenerate) {
+      emit({
+        type: "asset.classify.started",
+        shopId,
+        dropId,
+        assetId,
+        attempt: job.attemptsMade,
+      });
+      emit({
+        type: "asset.classify.completed",
+        shopId,
+        dropId,
+        assetId,
+        attempt: job.attemptsMade,
+        payload: { reviewState: "PENDING_REVIEW", confidence: 0 },
+      });
       return { assetId };
     }
 

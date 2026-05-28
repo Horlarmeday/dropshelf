@@ -56,6 +56,21 @@
       "processN": "Process {{count}} photos \u2192",
       "mobileBlocker": "DropShelf bulk upload is designed for desktop browsers. Please continue on a desktop to drag your photos.",
       "mobileBlockerTitle": "Desktop required"
+    },
+    "processing": {
+      "title": "Processing your Drop",
+      "photosCount": "{{done}} of {{total}} photos",
+      "etaEstimating": "Estimating…",
+      "eta": "ETA {{eta}}",
+      "emailWhenDone": "Email me when done",
+      "emailWhenDoneOn": "We'll email you when it's done",
+      "stagesHeading": "Pipeline stages",
+      "stageBgRemoval": "Background removal",
+      "stageClassify": "Matching to variants",
+      "stageBind": "Uploading to Shopify",
+      "needsReview": "{{count}} photos need your review when processing completes.",
+      "reconnecting": "We lost connection to the pipeline. Reconnecting…",
+      "legend": "✓ done   ⚡ classifying   ☁ uploading"
     }
   },
   "settings": {
