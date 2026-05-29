@@ -32,11 +32,21 @@ import {
   __resetLiveSafetyDeps,
 } from "../../app/lib/ai/live/safety";
 import { ProviderError } from "../../app/lib/ai/errors";
+import { processedKey } from "../../app/lib/r2/storage";
 import { subscribe } from "../../app/lib/events/bus";
 import type { PipelineEvent } from "../lib/events";
 
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6380";
 const SECRET_KEY_SENTINEL = "FALAI_TEST_KEY_DO_NOT_LOG";
+// Mirror production R2 URL shape: path-style endpoint + bucket as first path
+// segment. Issue #61: the adapter's `deriveProcessedKey` previously stripped
+// only the host and treated the `{bucket}/...` remainder as the R2 key,
+// stamping a bucket-prefixed key on the DB row while `putObject` wrote bytes
+// at that wrong location — `signGet(r2KeyProcessed)` then 404'd because the
+// re-signed URL ended up `{host}/{bucket}/{bucket}/{key}`. The production fake
+// signGet below mirrors that shape so the bug actually reproduces in tests.
+const FAKE_R2_BUCKET = "dropshelf-test-bucket";
+const FAKE_R2_HOST = "https://acct.r2.cloudflarestorage.com";
 
 const prisma = new PrismaClient();
 let counter = 0;
@@ -106,7 +116,10 @@ function makeDeps(opts: {
     },
     signGet: async (key) => {
       captured.signGetCalls.push(key);
-      return `https://r2.example/${key}?sig=x`;
+      // Production-shape signed URL: path-style endpoint + bucket as the first
+      // path segment (AWS SDK with `forcePathStyle: true` produces this). The
+      // adapter's `deriveProcessedKey` must strip the bucket too — issue #61.
+      return `${FAKE_R2_HOST}/${FAKE_R2_BUCKET}/${key}?sig=x`;
     },
     // Instant-resolve limiters under the test (no real throttling).
     limiters: {
@@ -277,6 +290,20 @@ describe("bg-removal live adapter — happy path (good mask, no Photoroom)", () 
       expect(captured.putObjectCalls).toHaveLength(1);
       expect(captured.putObjectCalls[0].contentType).toBe("image/png");
 
+      // ADR 0004 byte-handoff invariant (issue #61): the row's r2KeyProcessed
+      // must be byte-equal to the key passed to putObject — *and* to the
+      // canonical processedKey() shape (no bucket prefix leaked from the signed
+      // raw URL). Either inequality would leave the row referencing a key with
+      // no object behind it → NoSuchKey on the processed thumbnails.
+      const canonical = processedKey({
+        shopId: s.shopId,
+        dropId: s.dropId,
+        assetId: s.assetId,
+        extension: "png",
+      });
+      expect(a.r2KeyProcessed).toBe(canonical);
+      expect(a.r2KeyProcessed).toBe(captured.putObjectCalls[0].key);
+
       const debits = await prisma.creditTransaction.findMany({
         where: { shopId: s.shopId, reason: "BG_REMOVAL_DEBIT", assetId: s.assetId },
       });
@@ -414,7 +441,9 @@ describe("bg-removal live adapter — low-matting review routing (policy comment
   it("degenerate mask → review without spending the VLM call; debits once; Drop stays PROCESSING", async () => {
     const s = await seed();
     // 0% coverage → degenerate (empty mask) even after Photoroom (also degenerate).
-    const { deps } = makeDeps({
+    // `captured` is read after runPipeline to assert the degenerate branch's
+    // putObject + r2KeyProcessed key-equality invariant (issue #61).
+    const { deps, captured } = makeDeps({
       matting: async () => ({ cutoutBytes: cutout(0), costCents: 4 }),
       photoroom: async () => ({ cutoutBytes: cutout(0, "pr"), costCents: 6 }),
     });
@@ -438,6 +467,20 @@ describe("bg-removal live adapter — low-matting review routing (policy comment
 
       const a = await prisma.asset.findUniqueOrThrow({ where: { id: s.assetId } });
       expect(a.pipelineStatus).toBe("CLASSIFIED");
+
+      // Issue #61: even on the degenerate branch the adapter composites + uploads
+      // (best-effort PNG for review) and the row must reference the *exact* key
+      // putObject wrote — i.e. the canonical processedKey() shape, no bucket
+      // prefix leaked from the signed raw URL.
+      expect(captured.putObjectCalls).toHaveLength(1);
+      const canonical = processedKey({
+        shopId: s.shopId,
+        dropId: s.dropId,
+        assetId: s.assetId,
+        extension: "png",
+      });
+      expect(a.r2KeyProcessed).toBe(canonical);
+      expect(a.r2KeyProcessed).toBe(captured.putObjectCalls[0].key);
 
       const binding = await prisma.binding.findUniqueOrThrow({ where: { assetId: s.assetId } });
       expect(binding.reviewState).toBe("PENDING_REVIEW");
@@ -527,6 +570,105 @@ describe("bg-removal live adapter — low-matting review routing (policy comment
       expect(binding.reviewReason).toBeNull();
     } finally {
       __resetVlmOverrides();
+      await cleanup(s);
+    }
+  });
+});
+
+describe("bg-removal worker — idempotent re-run on a row already past BG_REMOVAL", () => {
+  // Issue #61 invariant: every write of `r2KeyProcessed` must reference a key
+  // whose object was actually `putObject`'d in the same `remove()` call. The
+  // outer guard at worker/queues/bg-removal.ts:53 short-circuits the whole
+  // processor before the adapter runs once the row is already past BG_REMOVAL.
+  // This test pins that behavior: a replay of a BG_REMOVED asset must NOT
+  // touch r2KeyProcessed and must NOT call the BG-removal adapter (no second
+  // putObject, no second debit) — anything else risks the original bug:
+  // stamping a fresh key onto the row in a path that may bypass the byte
+  // upload (e.g. if the second putObject silently fails or the key shape
+  // drifts on re-derivation).
+  it("no-ops without re-running the adapter, leaves r2KeyProcessed and credits untouched", async () => {
+    const s = await seed();
+    const originalKey = "shops/legacy/drops/legacy/processed/legacy.png";
+
+    // Pre-seed the asset as already past BG_REMOVAL with an existing
+    // r2KeyProcessed. The drop is already PROCESSING from seed().
+    await prisma.asset.update({
+      where: { id: s.assetId },
+      data: { pipelineStatus: "BG_REMOVED", r2KeyProcessed: originalKey },
+    });
+    const beforeBalance = (
+      await prisma.shop.findUniqueOrThrow({
+        where: { id: s.shopId },
+        select: { creditBalanceCache: true },
+      })
+    ).creditBalanceCache;
+
+    const { deps, captured } = makeDeps({});
+    __setLiveBgRemovalDeps(deps);
+    try {
+      // Drive the bg-removal worker directly. The outer guard at
+      // `bg-removal.ts:53` returns before the adapter is called, so the
+      // pipeline never advances; we wait briefly then assert no mutation
+      // occurred. `runPipeline` doesn't fit (it requires a target status that
+      // never changes), so we hand-roll a minimal worker loop here.
+      const bgQueue = new Queue<BgRemovalJobData>("bg-removal", {
+        connection: buildRedisConnection(TEST_REDIS_URL),
+      });
+      await bgQueue.drain(true);
+      const bgWorker = new Worker(
+        "bg-removal",
+        (j: Job<BgRemovalJobData>) => bgRemovalProcessor(j),
+        { connection: buildRedisConnection(TEST_REDIS_URL), concurrency: 1 },
+      );
+      await bgWorker.waitUntilReady();
+      try {
+        await bgQueue.add(
+          "bg-removal",
+          { assetId: s.assetId, sourceR2Key: "", dropId: s.dropId, shopId: s.shopId },
+          { jobId: `${s.assetId}--bg-replay`, attempts: 1 },
+        );
+        // Wait for the job to complete (it short-circuits, so this is fast).
+        const deadline = Date.now() + 5_000;
+        let drained = false;
+        while (Date.now() < deadline) {
+          const counts = await bgQueue.getJobCounts("waiting", "active", "completed");
+          if ((counts.completed ?? 0) >= 1 && (counts.active ?? 0) === 0) {
+            drained = true;
+            break;
+          }
+          await delay(100);
+        }
+        if (!drained) throw new Error("bg-removal replay job never completed");
+      } finally {
+        await bgWorker.close().catch(() => {});
+        await bgQueue.drain(true).catch(() => {});
+        await bgQueue.close();
+      }
+
+      // The adapter was never invoked: no putObject, no matting call.
+      expect(captured.mattingCalls).toHaveLength(0);
+      expect(captured.putObjectCalls).toHaveLength(0);
+
+      // The row is unchanged.
+      const a = await prisma.asset.findUniqueOrThrow({ where: { id: s.assetId } });
+      expect(a.pipelineStatus).toBe("BG_REMOVED");
+      expect(a.r2KeyProcessed).toBe(originalKey);
+
+      // No extra credit debit was recorded.
+      const debits = await prisma.creditTransaction.findMany({
+        where: { shopId: s.shopId, reason: "BG_REMOVAL_DEBIT", assetId: s.assetId },
+      });
+      expect(debits).toHaveLength(0);
+
+      // Balance is untouched.
+      const afterBalance = (
+        await prisma.shop.findUniqueOrThrow({
+          where: { id: s.shopId },
+          select: { creditBalanceCache: true },
+        })
+      ).creditBalanceCache;
+      expect(afterBalance).toBe(beforeBalance);
+    } finally {
       await cleanup(s);
     }
   });
