@@ -1,4 +1,29 @@
+import { logger } from "../../logger";
+import { copyObject as realCopyObject, keyFromAnchored } from "../../r2/storage";
 import type { BgRemovalAdapter, BrandCanvas } from "../types";
+
+// R2 copy seam — production duplicates the raw upload to the processed key so
+// the mock pipeline yields a real object the Processing screen can render.
+// Integration tests override with a no-op (their fake R2 is in-process already).
+export interface MockBgRemovalDeps {
+  copyObject: (srcKey: string, destKey: string) => Promise<void>;
+}
+
+let injectedDeps: Partial<MockBgRemovalDeps> | null = null;
+
+export function __setMockBgRemovalDeps(deps: Partial<MockBgRemovalDeps>): void {
+  injectedDeps = deps;
+}
+
+export function __resetMockBgRemovalDeps(): void {
+  injectedDeps = null;
+}
+
+function resolveDeps(): MockBgRemovalDeps {
+  return {
+    copyObject: injectedDeps?.copyObject ?? realCopyObject,
+  };
+}
 
 interface BgRemovalErrorConfig {
   error: Error;
@@ -67,9 +92,41 @@ export class MockBgRemovalAdapter implements BgRemovalAdapter {
       }
     }
 
-    const processedR2Key = imageUrl
+    // Derive a bare R2 key matching the documented scheme. The input is a
+    // signed URL (worker passes signGet(asset.r2KeyRaw)); naive string
+    // replacement preserves the host + query and stores a full URL as the key,
+    // which then round-trips into signGet doubled. Anchor on `shops/...` so we
+    // always emit a bare key.
+    const rawR2Key = keyFromAnchored(imageUrl);
+    if (!rawR2Key) {
+      throw new Error(
+        `MockBgRemovalAdapter: could not derive R2 key from imageUrl`,
+      );
+    }
+    const processedR2Key = rawR2Key
       .replace("/raw/", "/processed/")
       .replace(/\.[^.]+$/, ".png");
+
+    // Duplicate the raw object to the processed key so the merchant sees a real
+    // image on the Processing screen and downstream stages (classify, bind) can
+    // fetch real bytes. The live adapter writes composed bytes; the mock has
+    // nothing to compose, so a server-side copy is the closest faithful stub.
+    // Swallow failure: tests using an in-process R2 stub provide their own
+    // injected copyObject (and would surface failures there); a real-R2 outage
+    // here shouldn't strand the asset because the rest of the pipeline operates
+    // on key strings, not bytes.
+    try {
+      await resolveDeps().copyObject(rawR2Key, processedR2Key);
+    } catch (err) {
+      // Soft-fail: the mock is dev-only and the rest of the pipeline operates
+      // on key strings rather than bytes, so an R2 hiccup here shouldn't
+      // strand the asset. The missing-object will surface as a broken
+      // thumbnail, which is strictly better than a failed asset.
+      logger.warn(
+        { err, rawR2Key, processedR2Key },
+        "MockBgRemovalAdapter: copyObject failed",
+      );
+    }
 
     const matting = assetId ? mattingOverrides.get(assetId) : undefined;
 

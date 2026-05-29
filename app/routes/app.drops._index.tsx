@@ -81,24 +81,18 @@ export default function DropsIndex() {
 
       <s-section accessibilityLabel="Empty state section">
         <s-grid gap="base" justifyItems="center" paddingBlock="large-400">
-          <s-box maxInlineSize="250px" maxBlockSize="250px">
+          <s-box maxInlineSize="350px" maxBlockSize="350px">
             <s-image
-              aspectRatio="1/0.5"
-              src="https://cdn.shopify.com/static/images/polaris/patterns/callout.png"
-              alt="A stylized graphic of four characters, each holding a puzzle piece"
+              aspectRatio="1"
+              src="https://res.cloudinary.com/mahmud-ajao/image/upload/v1780043794/Dropshelf_Empty_Drop_swz6wo.png"
+              alt="A cloud sorting apparel photos into neat grid variations"
             />
           </s-box>
           <s-grid justifyItems="center" maxInlineSize="450px" gap="base">
             <s-stack alignItems="center">
               <s-heading>{t("drops.empty.title")}</s-heading>
-              <s-paragraph>
-                {t("drops.empty.value")}
-              </s-paragraph>
+              <s-paragraph>{t("drops.empty.value")}</s-paragraph>
             </s-stack>
-            {/* Plain inline stack, not s-button-group: a free-standing
-                s-button-group in the page body renders empty (it is meant for
-                Page/Banner action slots). s-stack lays the buttons out without
-                hoisting their children. */}
             <s-stack direction="inline" gap="base">
               <s-button href="/app/help" aria-label="Learn how it works">
                 {t("drops.empty.howItWorks")}

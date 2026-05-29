@@ -16,6 +16,7 @@
 // Only `purgePrefix` does any byte-adjacent work (list + delete metadata).
 
 import {
+  CopyObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
   ListObjectsV2Command,
@@ -65,6 +66,20 @@ export function processedKey(params: {
   extension: string;
 }): string {
   return `shops/${params.shopId}/drops/${params.dropId}/processed/${params.assetId}.${params.extension}`;
+}
+
+// Extract the bare R2 key from a signed URL OR a key-with-extras (e.g. a key
+// that still has a bucket prefix from path-style addressing). Anchors on the
+// `shops/` segment that begins every key per the documented scheme above. Used
+// by the BG-removal adapters, which receive a signed raw URL and need to derive
+// the matching processed key — naive `replace(/^https?:\/\/[^/]+\//, "")`
+// leaves the bucket prefix in place (R2 uses forcePathStyle), and naive
+// `split("?")` leaves the host. Returns null if the input doesn't contain a
+// recognizable `shops/{id}/drops/{id}/(raw|processed)/...` segment.
+export function keyFromAnchored(urlOrKey: string): string | null {
+  const pathOnly = urlOrKey.split("?")[0];
+  const match = pathOnly.match(/(shops\/[^/]+\/drops\/[^/]+\/(?:raw|processed)\/[^/]+)$/);
+  return match ? match[1] : null;
 }
 
 function extensionFor(contentType: SupportedMimeType): string {
@@ -135,6 +150,24 @@ export async function putObject(
       Key: r2Key,
       Body: bytes,
       ContentType: contentType,
+    }),
+  );
+}
+
+// Server-side copy between two keys in the same bucket. Used by the mock
+// BG-removal adapter so a dev run produces a real object at the processed key
+// (the live adapter writes composed bytes via putObject; the mock has no bytes
+// to write so it duplicates the raw upload). Server-side: bytes never traverse
+// this process. R2 supports the standard S3 CopyObject API.
+export async function copyObject(srcKey: string, destKey: string): Promise<void> {
+  const { client, bucket } = getClient();
+  await client.send(
+    new CopyObjectCommand({
+      Bucket: bucket,
+      // CopySource format is `<bucket>/<key>` per the S3 contract; URL-encode the
+      // key so any future scheme-character (`+`, space, etc.) survives the wire.
+      CopySource: `${bucket}/${encodeURIComponent(srcKey).replace(/%2F/g, "/")}`,
+      Key: destKey,
     }),
   );
 }

@@ -10,8 +10,9 @@
 // the App Bridge Resource Picker, calls `lockScope`, and 302s to the
 // upload step. Conflicts return a 409 JSON Response and empty selection a
 // 400; the page reads both back off `fetcher.data` to render the banners.
-// The ShopifyClient is built per-request from the Shopify session; tests
-// swap the factory via `__test__setShopifyClientFactory`.
+// The ShopifyClient is built per-request from the shop's internal CUID via
+// the canonical `clientForShop` factory; tests swap the factory via
+// `__test__setShopifyClientFactory`.
 //
 // The browser-side Resource Picker is wired here via App Bridge's
 // `useAppBridge().resourcePicker`. "Add products" opens the native picker;
@@ -34,10 +35,7 @@ import {
   lockScope,
   type ProductLockConflict,
 } from "../lib/drops";
-import {
-  clientForSession,
-  type ShopifyClient,
-} from "../lib/shopify/variantSnapshot";
+import type { ShopifyClient } from "../lib/shopify/variantSnapshot";
 import { DropWizardHeader } from "../components/DropWizardHeader";
 import {
   DropScopeList,
@@ -48,15 +46,16 @@ import type {
   VariantSnapshotRow,
 } from "../components/dropScopeList.helpers";
 
-type ShopifyClientFactory = (session: {
-  shop: string;
-  accessToken?: string | null;
-}) => ShopifyClient;
+type ShopifyClientFactory = (
+  shopId: string,
+) => ShopifyClient | Promise<ShopifyClient>;
 
-let shopifyClientFactory: ShopifyClientFactory = (session) =>
-  clientForSession(
-    session as Parameters<typeof clientForSession>[0],
-  );
+// The default factory is loaded lazily, inside the action, from a `.server.ts`
+// module. Top-level `import` of the server module would pull `clientForShop`
+// (and its `node:fs` chain) into the client bundle — React Router only strips
+// server code reached from `loader`/`action`/`middleware`/`headers`, not from
+// module-level initializers.
+let shopifyClientFactory: ShopifyClientFactory | null = null;
 
 // Test-only seam: routes can't easily vi.mock the variantSnapshot module
 // because the SDK Session type leaks transitively. A module-scoped setter
@@ -227,10 +226,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   try {
-    const shopifyClient = shopifyClientFactory({
-      shop: session.shop,
-      accessToken: (session as { accessToken?: string | null }).accessToken ?? null,
-    });
+    if (shopifyClientFactory === null) {
+      const mod = await import("../lib/shopify/variantSnapshotClient.server");
+      shopifyClientFactory = mod.clientForShopVariantSnapshot;
+    }
+    const shopifyClient = await shopifyClientFactory(shop.id);
     await lockScope({
       dropId: drop.id,
       productGids,
@@ -378,10 +378,40 @@ function DropScopeStaging({ data }: { readonly data: LoaderData }) {
 
       <s-section>
         {picked.length === 0 ? (
-          <s-stack alignItems="center" gap="small-100 large-300">
-            <s-paragraph>{t("drops.scope.empty")}</s-paragraph>
+          // Empty-state wireframe: illustration → heading → body → primary
+          // CTA → "OR" → secondary collection CTA. The collection picker is
+          // intentionally disabled until collection→products expansion lands;
+          // the affordance ships now so the layout doesn't change later.
+          <s-stack
+            direction="block"
+            alignItems="center"
+            gap="large"
+            paddingBlock="large-500"
+          >
+            <s-box maxInlineSize="250px" maxBlockSize="250px">
+              <s-image
+                aspectRatio="1/1"
+                src="https://res.cloudinary.com/mahmud-ajao/image/upload/v1780045497/Product_Empty_Drop_samrcx.png"
+                alt="Floating apparel items looking for their matching product boxes"
+              />
+            </s-box>
+            <s-stack direction="block" alignItems="center" gap="small-300">
+              <s-heading>{t("drops.scope.emptyState.heading")}</s-heading>
+              {/* s-paragraph has no alignment prop; center via the parent stack. */}
+              <s-paragraph>{t("drops.scope.emptyState.body")}</s-paragraph>
+            </s-stack>
             <s-button variant="primary" onClick={openPicker}>
-              {t("drops.scope.addProducts")}
+              {t("drops.scope.emptyState.selectProducts")}
+            </s-button>
+            <s-text tone="neutral">— {t("drops.scope.emptyState.or")} —</s-text>
+            <s-button
+              variant="tertiary"
+              disabled
+              accessibilityLabel={t(
+                "drops.scope.emptyState.selectCollectionComingSoon",
+              )}
+            >
+              {t("drops.scope.emptyState.selectCollection")}
             </s-button>
           </s-stack>
         ) : (

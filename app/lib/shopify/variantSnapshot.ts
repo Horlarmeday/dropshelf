@@ -5,14 +5,11 @@
 // if the snapshot is wrong here, every classification downstream binds to
 // the wrong product.
 //
-// TODO(#14): this module ships a minimal `clientForShop(shopId)` factory
-// scoped to the two queries it needs. Issue #14 lands the full Admin
-// GraphQL client; when that arrives, this file's `clientForShop` is
-// replaced by an import from `app/lib/shopify-client.ts` and the local
-// GraphQL strings move with it. Until then, this is the only place in the
-// codebase that issues raw Shopify GraphQL.
-
-import type { Session } from "@shopify/shopify-app-react-router/server";
+// This module is the pure projection — query strings, row shape, and the
+// thin `GraphqlClient` request seam. The shop-scoped client factory that
+// wires the canonical `clientForShop(shopId)` (which needs Node-only
+// modules like `node:fs`) lives in `variantSnapshotClient.server.ts` so
+// route bundles importing `type ShopifyClient` stay client-safe.
 
 // ────────────────────────────────────────────────────────────────────────
 // Public contract
@@ -187,48 +184,3 @@ export async function fetchVariantSnapshotWithClient(
   return all;
 }
 
-// ────────────────────────────────────────────────────────────────────────
-// Minimal clientForShop — folds into #14 when it lands.
-// ────────────────────────────────────────────────────────────────────────
-
-// The drop service depends on `ShopifyClient`, not on a session. Routes
-// (which have the session in hand) build the client and pass it down.
-// This factory is the seam tests would replace if they ever needed to;
-// today they bypass it entirely by passing a fake ShopifyClient directly.
-export function clientForSession(session: Session): ShopifyClient {
-  // TODO(#14): replace with the canonical `clientForShop(shopId)` that
-  // the binding worker also uses. For this issue, we accept the Shopify
-  // SDK's `session` object and wrap an Admin GraphQL client over it.
-  return {
-    async fetchVariantSnapshot(productGids) {
-      const graphql = wrapAdminGraphql(session);
-      return fetchVariantSnapshotWithClient(productGids, graphql);
-    },
-  };
-}
-
-function wrapAdminGraphql(session: Session): GraphqlClient {
-  return {
-    async request(query, variables) {
-      const url = `https://${session.shop}/admin/api/2025-01/graphql.json`;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Shopify-Access-Token": session.accessToken ?? "",
-        },
-        body: JSON.stringify({ query, variables }),
-      });
-      if (!response.ok) {
-        throw new Error(
-          `Shopify Admin GraphQL ${response.status}: ${await response.text()}`,
-        );
-      }
-      const payload = (await response.json()) as { data?: unknown; errors?: unknown };
-      if (payload.errors !== undefined) {
-        throw new Error(`Shopify Admin GraphQL errors: ${JSON.stringify(payload.errors)}`);
-      }
-      return { data: payload.data };
-    },
-  };
-}
