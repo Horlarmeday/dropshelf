@@ -35,7 +35,11 @@
 import { fal } from "@fal-ai/client";
 
 import { idempotencyKey } from "../../idempotency/index";
-import { putObject as realPutObject, signGet as realSignGet } from "../../r2/storage";
+import {
+  keyFromAnchored,
+  putObject as realPutObject,
+  signGet as realSignGet,
+} from "../../r2/storage";
 import { getFalaiLimiter, getPhotoroomLimiter, type ProviderLimiter } from "../rate-limit";
 import { ProviderError } from "../errors";
 import type { BgRemovalAdapter, BrandCanvas } from "../types";
@@ -309,10 +313,20 @@ export class LiveBgRemovalAdapter implements BgRemovalAdapter {
 // ─────────────────────────────────────────────────────────────────────────
 
 function deriveProcessedKey(rawUrl: string): string {
-  const pathOnly = rawUrl.split("?")[0];
-  // Strip the host if a full URL was signed; keep the R2 key path.
-  const keyPath = pathOnly.replace(/^https?:\/\/[^/]+\//, "");
-  return keyPath.replace("/raw/", "/processed/").replace(/\.[^.]+$/, ".png");
+  // Anchor on the documented key scheme rather than naive host/extension regex:
+  // R2 uses forcePathStyle so signed URLs carry a `<host>/<bucket>/<key>` shape —
+  // stripping only `https://host/` leaves the bucket prefix glued onto the key
+  // and the value round-trips back into signGet doubled. keyFromAnchored grabs
+  // exactly the `shops/.../raw/<asset>.<ext>` tail.
+  const rawR2Key = keyFromAnchored(rawUrl);
+  if (!rawR2Key) {
+    throw new ProviderError(
+      `could not derive R2 key from raw URL`,
+      422,
+      "bg-removal",
+    );
+  }
+  return rawR2Key.replace("/raw/", "/processed/").replace(/\.[^.]+$/, ".png");
 }
 
 function extractAssetId(url: string): string | null {

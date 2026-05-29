@@ -10,8 +10,8 @@
       "newDrop": "New Drop"
     },
     "empty": {
-      "title": "Photo Drops",
-      "value": "Turn your photo dump into a finished catalog in minutes.",
+      "title": "Ready for your next Fashion Drop",
+      "value": "Transform raw lookbook or studio photos into live product variants in a single, unified step",
       "cta": "Run your first Drop",
       "howItWorks": "How DropShelf works"
     },
@@ -31,6 +31,14 @@
       "addProducts": "Add products",
       "confirmScope": "Confirm scope",
       "empty": "No products picked yet. Click Add products to choose from your catalog.",
+      "emptyState": {
+        "heading": "Which products are these photos for?",
+        "body": "Select the draft products or collection from your Shopify store so the Vision AI can match and assign your images to the right variants.",
+        "selectProducts": "Select Shopify Products",
+        "or": "OR",
+        "selectCollection": "Select Whole Collection",
+        "selectCollectionComingSoon": "Coming soon"
+      },
       "lockedBanner": "Scope is locked.",
       "errorEmptyPick": "Pick at least one product before confirming scope.",
       "errorConflictTitle": "Some products are already in another Drop",
