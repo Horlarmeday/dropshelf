@@ -306,12 +306,37 @@ export class LiveBgRemovalAdapter implements BgRemovalAdapter {
 // Key derivation — match MockBgRemovalAdapter: derive the processed key and
 // the assetId from the input raw URL's key (the interface gives us no
 // shopId/dropId). raw → processed, extension → .png.
+//
+// Issue #61: in production the R2 S3 client runs with `forcePathStyle: true`,
+// so signed GET URLs are `{endpoint}/{bucket}/shops/...`. Stripping only the
+// host left `{bucket}/shops/...` as the "key" — bytes ended up at
+// `{bucket}/shops/...` inside the bucket and `signGet` produced a doubled
+// `{endpoint}/{bucket}/{bucket}/...` URL that R2 served as `NoSuchKey` once
+// the row was read back through the loader/SSE. We anchor on the canonical
+// `shops/{shopId}/drops/{dropId}/raw/{assetId}.{ext}` shape (per
+// docs/data-model.md and `app/lib/r2/storage.ts::rawKey`) and discard
+// everything before `shops/`. This works under both path-style and
+// virtual-host endpoints; on a custom-domain CDN where `shops/` sits at the
+// root, the strip is a no-op.
 // ─────────────────────────────────────────────────────────────────────────
+
+const RAW_KEY_PREFIX = "shops/";
 
 function deriveProcessedKey(rawUrl: string): string {
   const pathOnly = rawUrl.split("?")[0];
-  // Strip the host if a full URL was signed; keep the R2 key path.
-  const keyPath = pathOnly.replace(/^https?:\/\/[^/]+\//, "");
+  const shopsIdx = pathOnly.indexOf(RAW_KEY_PREFIX);
+  if (shopsIdx < 0) {
+    // The raw URL doesn't conform to the documented key shape. Surfacing this
+    // as a ProviderError keeps the broken key from ever reaching the DB — the
+    // worker's permanent-failure branch will mark the asset FAILED with a
+    // diagnosable reason rather than silently stamping a phantom key.
+    throw new ProviderError(
+      `deriveProcessedKey: raw URL does not contain a 'shops/…/raw/…' key path`,
+      422,
+      "bg-removal",
+    );
+  }
+  const keyPath = pathOnly.slice(shopsIdx);
   return keyPath.replace("/raw/", "/processed/").replace(/\.[^.]+$/, ".png");
 }
 
