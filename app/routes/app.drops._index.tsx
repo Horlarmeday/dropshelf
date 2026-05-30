@@ -31,16 +31,6 @@ export default function DropsIndex() {
       : undefined,
   );
 
-  // The New Drop button submits to the `/app/drops/new` action route, which
-  // creates a DRAFT and redirects into the wizard. It must be a bare `s-button`
-  // in the `primary-action` slot — Polaris hoists slot content into the page
-  // title bar and rejects anything that isn't a button/link (a wrapping
-  // `<Form>` triggers "Only Button elements ... allowed in the primary-action
-  // slot" and the button never renders). Since the hoisted button has no
-  // "closest form" to submit, we POST programmatically via a fetcher. The
-  // fetcher (not useSubmit/useNavigation) scopes the pending state to this
-  // action so the button shows a loader and blocks double-clicks while the
-  // draft is being created.
   const createDrop = useFetcher();
   const creatingDrop = createDrop.state !== "idle";
   const startNewDrop = () =>
@@ -58,7 +48,7 @@ export default function DropsIndex() {
       </s-button>
 
       {banner !== null ? (
-        <s-banner tone="info" heading={t("billing.skipTrial.title")}>
+        <s-banner tone="info">
           <s-stack direction="inline" gap="small-200">
             <s-paragraph>
               {t("billing.skipTrial.banner", {
@@ -80,16 +70,15 @@ export default function DropsIndex() {
       ) : null}
 
       <s-section accessibilityLabel="Empty state section">
-        <s-grid gap="base" justifyItems="center" paddingBlock="large-400">
-          <s-box maxInlineSize="350px" maxBlockSize="350px">
+        <s-grid gap="base" justifyItems="center">
+          <s-box maxInlineSize="450px" maxBlockSize="450px">
             <s-image
-              aspectRatio="1"
               src="https://res.cloudinary.com/mahmud-ajao/image/upload/v1780043794/Dropshelf_Empty_Drop_swz6wo.png"
               alt="A cloud sorting apparel photos into neat grid variations"
             />
           </s-box>
           <s-grid justifyItems="center" maxInlineSize="450px" gap="base">
-            <s-stack alignItems="center">
+            <s-stack alignItems="center" alignContent="center">
               <s-heading>{t("drops.empty.title")}</s-heading>
               <s-paragraph>{t("drops.empty.value")}</s-paragraph>
             </s-stack>

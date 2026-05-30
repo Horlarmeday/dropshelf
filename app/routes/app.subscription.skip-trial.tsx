@@ -1,12 +1,4 @@
-// Skip-trial action endpoint — POST-only.
-//
-// The visible CTA lives on the Drops list empty state (banner placeholder in
-// #10; real Drops list ships in #20). This route accepts the form submission,
-// calls skipTrial, and redirects to the Shopify approval URL for the new
-// (no-trial) charge.
-
 import type { ActionFunctionArgs } from "react-router";
-
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import {
@@ -30,9 +22,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  // Return to the app's embedded admin URL (admin.shopify.com/.../apps/...),
-  // not our app origin — see buildBillingReturnUrl. Activation + credit grants
-  // run via the app_subscriptions/update webhook, not a return loader.
   const returnUrl = buildBillingReturnUrl({
     appPath: "/app/drops",
     request,
@@ -47,9 +36,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       ledger: new PrismaCreditTransactionRepository(db),
       now: new Date(),
     });
-    // Confirmation URL is on admin.shopify.com — can't render in our embedded
-    // iframe (X-Frame-Options: deny). Return it as data; the caller breaks out
-    // of the iframe via App Bridge. See useBillingRedirect.
     return { confirmationUrl: result.confirmationUrl };
   } catch (err) {
     if (
