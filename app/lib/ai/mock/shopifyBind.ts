@@ -39,6 +39,16 @@ export class MockShopifyBindAdapter implements ShopifyBindAdapter {
       if (errorConfig) throw errorConfig.error;
     }
 
+    // Dev-only: a single env flag flips the adapter into "always throw a 4xx"
+    // mode so a developer can boot the worker, run a Drop, and observe the
+    // bind-failure routing in Postgres (issue #17 Smoke 4). Reads at call
+    // time (not at module load) so toggling the env between worker restarts
+    // takes effect without rebuild. Never honored by the live adapter and
+    // never affects automated tests (those use __setBindErrorFor).
+    if (process.env.MOCK_BIND_ALWAYS_FAIL === "1") {
+      throw Object.assign(new Error("variant not found"), { statusCode: 404 });
+    }
+
     return {
       shopifyMediaId: `gid://shopify/MediaImage/mock-${assetId ?? "unknown"}`,
       costCents: 0,

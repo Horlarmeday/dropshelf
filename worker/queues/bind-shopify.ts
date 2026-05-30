@@ -70,31 +70,63 @@ export async function bindShopifyProcessor(
         existingShopifyMediaId: binding.shopifyMediaId ?? undefined,
       });
     } catch (err) {
-      // MissingShopAuthError → the merchant must re-install/re-OAuth. We flag
-      // the asset with a stable `needs_reauth` reason the UI aggregates to the
-      // Drop (no DB field; derived). The Drop still completes normally so it
-      // doesn't hang in PROCESSING (PRD "marks Drop as needs_reauth").
-      const failureReason =
-        err instanceof MissingShopAuthError
-          ? "needs_reauth"
-          : err instanceof Error
-            ? err.message
-            : "bind_shopify_failed";
+      // Two distinct failure paths (issue #17 AC #5):
+      //
+      // 1. MissingShopAuthError — the merchant must re-install/re-OAuth.
+      //    This isn't a per-binding review decision (no variant to pick, no
+      //    cutout to re-cut), so we keep the legacy routing: Asset FAILED
+      //    with stable `needs_reauth` reason. The Drop completes normally so
+      //    it doesn't hang in PROCESSING (PRD "marks Drop as needs_reauth").
+      //
+      // 2. Everything else (4xx variant lookup, GraphQL errors, network
+      //    exhaustion — bind-shopify is attempts=1 so any non-auth throw is
+      //    "persistent" by definition). Route the Binding to PENDING_REVIEW
+      //    with failureReason populated and leave the Asset at
+      //    BINDING_TO_SHOPIFY. Rationale:
+      //      - The Review Queue (#18) only surfaces PENDING_REVIEW bindings,
+      //        so this is the seam the merchant uses to fix a bad bind.
+      //      - Marking the Asset FAILED would leak it out of the Review
+      //        Queue filter (queue joins on Asset via Binding, but a FAILED
+      //        Asset reads as "done; not actionable" to the SSE/UI).
+      //      - BINDING_TO_SHOPIFY is non-terminal per the `allAssetsTerminal`
+      //        guard in app/lib/drop-state/guards.ts, and PENDING_REVIEW
+      //        bindings fail `hasNoPendingReviewBindings` — either guard
+      //        alone holds the Drop in PROCESSING, both apply here.
+      const isAuthError = err instanceof MissingShopAuthError;
+      const failureReason = isAuthError
+        ? "needs_reauth"
+        : err instanceof Error
+          ? err.message
+          : "bind_shopify_failed";
 
       await prisma.$transaction(async (tx) => {
-        await tx.asset.update({
-          where: { id: assetId },
-          data: {
-            pipelineStatus: transitionAsset(
-              { id: assetId, pipelineStatus: "BINDING_TO_SHOPIFY" },
-              { kind: "PERMANENT_FAILURE" },
-            ),
-            failureReason,
-          },
-        });
+        if (isAuthError) {
+          await tx.asset.update({
+            where: { id: assetId },
+            data: {
+              pipelineStatus: transitionAsset(
+                { id: assetId, pipelineStatus: "BINDING_TO_SHOPIFY" },
+                { kind: "PERMANENT_FAILURE" },
+              ),
+              failureReason,
+            },
+          });
+        } else {
+          // Route the Binding for human review; do NOT transition the Asset.
+          await tx.binding.update({
+            where: { id: binding.id },
+            data: {
+              reviewState: "PENDING_REVIEW",
+              failureReason,
+            },
+          });
+        }
         await maybeCompleteDrop(tx, dropId);
       });
 
+      // SSE: keep the existing `asset.failed` event variant so the processing
+      // screen has something to render. A dedicated `binding.review-needed`
+      // event is out of scope for #17; #18 owns Review-Queue UX.
       emit({
         type: "asset.failed",
         shopId,

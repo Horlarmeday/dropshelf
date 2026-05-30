@@ -10,10 +10,15 @@
       "newDrop": "New Drop"
     },
     "empty": {
-      "title": "Ready for your next Fashion Drop",
-      "value": "Transform raw lookbook or studio photos into live product variants in a single, unified step",
+      "title": "Run a Drop",
+      "value": "Turn raw lookbook photos into live product variants in one flow.",
       "cta": "Run your first Drop",
-      "howItWorks": "How DropShelf works"
+      "howItWorks": "How DropShelf works",
+      "valueProps": {
+        "bgRemoval": "Background removed in seconds",
+        "matching": "Auto-matched to variants",
+        "upload": "Uploaded to Shopify, all in one flow"
+      }
     },
     "wizard": {
       "saveAndExit": "Save and exit",
@@ -63,13 +68,26 @@
       "estimatedCost": "Estimated cost: {{count}} credits (you have {{balance}})",
       "processN": "Process {{count}} photos \u2192",
       "mobileBlocker": "DropShelf bulk upload is designed for desktop browsers. Please continue on a desktop to drag your photos.",
-      "mobileBlockerTitle": "Desktop required"
+      "mobileBlockerTitle": "Desktop required",
+      "saveAndExit": {
+        "headline_one": "You have {{uploading}} photo uploading and {{pending}} photos not yet uploaded.",
+        "headline_other": "You have {{uploading}} photos uploading and {{pending}} photos not yet uploaded.",
+        "body_one": "If you exit now, the {{pending}} unuploaded photo will be lost. (Its File handle only lives in the current browser tab.)",
+        "body_other": "If you exit now, the {{pending}} unuploaded photos will be lost. (Their File handles only live in the current browser tab.)",
+        "waitButton": "Wait for uploads to finish",
+        "discardButton": "Exit and discard pending",
+        "waitingHeadline": "Waiting for uploads to finish",
+        "waitingProgress_one": "{{count}} upload still in progress\u2026",
+        "waitingProgress_other": "{{count}} uploads still in progress\u2026",
+        "cancelWaitButton": "Cancel"
+      }
     },
     "processing": {
       "title": "Processing your Drop",
       "photosCount": "{{done}} of {{total}} photos",
-      "etaEstimating": "Estimating…",
-      "eta": "ETA {{eta}}",
+      "etaEstimating": "(Estimating…)",
+      "eta": "(ETA {{eta}})",
+      "etaAllDone": "(All done — finalizing…)",
       "emailWhenDone": "Email me when done",
       "emailWhenDoneOn": "We'll email you when it's done",
       "stagesHeading": "Pipeline stages",
@@ -78,7 +96,17 @@
       "stageBind": "Uploading to Shopify",
       "needsReview": "{{count}} photos need your review when processing completes.",
       "reconnecting": "We lost connection to the pipeline. Reconnecting…",
-      "legend": "✓ done   ⚡ classifying   ☁ uploading"
+      "addMorePhotos": "Add more photos",
+      "statusTooltip": {
+        "queued": "Queued",
+        "bgRemoval": "Removing background…",
+        "matching": "Matching to variants…",
+        "uploading": "Uploading to Shopify…",
+        "done": "Done",
+        "error": "Error"
+      },
+      "slowTipPrefix": "Tip: Large media batch processing taking a moment? You can safely close this tab. ",
+      "slowTipCta": "Click here to get emailed when your drop is live."
     }
   },
   "settings": {

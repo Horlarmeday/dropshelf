@@ -235,6 +235,14 @@ model Binding {
   // for a poor/degenerate matte); surfaced in the Review Queue by #18. Null
   // for AUTO_BOUND bindings and for plain low-confidence reviews.
   reviewReason      BindingReviewReason?
+  // Free-text error captured when the bind-shopify worker fails the bind
+  // (4xx variant lookup, GraphQL error, network exhaustion at attempts=1).
+  // Issue #17: persistent bind failures route the Binding to PENDING_REVIEW
+  // with this field populated so the Review Queue (#18) can show the
+  // merchant the underlying cause. MissingShopAuthError does NOT populate
+  // this — re-OAuth is not a per-binding review decision; the asset goes
+  // FAILED with `needs_reauth` instead.
+  failureReason     String?
   reviewedAt        DateTime?
   reviewedByStaffId String?
 

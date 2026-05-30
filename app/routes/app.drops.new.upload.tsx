@@ -20,7 +20,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -28,10 +28,16 @@ import { requireActiveSubscription } from "../lib/auth/requireActiveSubscription
 import { computeBalance } from "../lib/credit-ledger";
 import { PrismaCreditTransactionRepository } from "../lib/credit-ledger/repository";
 import { MAX_OBJECT_SIZE_BYTES, signGet } from "../lib/r2/storage";
+import { useAppBridge } from "@shopify/app-bridge-react";
+
 import { DropWizardHeader } from "../components/DropWizardHeader";
 import { MobileBlocker } from "../components/MobileBlocker";
 import { UploadController, type UploadState } from "../components/UploadController";
 import { UploadThumb } from "../components/UploadThumb";
+import {
+  SaveAndExitModal,
+  SAVE_AND_EXIT_MODAL_ID,
+} from "../components/SaveAndExitModal";
 import { rejectReasonMessage } from "../lib/rate-limit/messages";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -215,6 +221,149 @@ export default function DropUploadPage() {
     }
   }, [data.drop.id, navigate, processing]);
 
+  // ── Save-and-exit modal wiring (issue #17) ─────────────────────────────
+  //
+  // The <s-modal> is always mounted. Visibility is controlled via the App
+  // Bridge JS API (`shopify.modal.show(id)` / `shopify.modal.hide(id)`) per
+  // Shopify's canonical pattern. We do NOT call showOverlay/hideOverlay on
+  // a ref — that left the WC half-bootstrapped in earlier attempts and the
+  // dismiss icon and events stopped working.
+  //
+  // saveExitWaiting drives the modal's two button configurations:
+  //   * false — the decision view: destructive primary "Exit and discard
+  //     pending" + secondary "Wait for uploads to finish".
+  //   * true — the waiting view: just a "Cancel" escape hatch. The Wait
+  //     useEffect below auto-closes the modal once uploads drain.
+  //
+  // pendingSnapshotRef captures queued asset IDs AT MODAL OPEN (the spec's
+  // snapshot-at-open gotcha): a file that flips queued→uploading mid-wait
+  // is NOT in the snapshot and so does not get deleted.
+  //
+  // pendingNavigationRef is the close-then-navigate seam. The discard
+  // button kicks off its fetch immediately but stashes the post-close
+  // navigation here; onAfterHide drains the ref after the WC fully closes
+  // (which also lets App Bridge un-dim the admin chrome).
+  const shopify = useAppBridge();
+  const [saveExitWaiting, setSaveExitWaiting] = useState(false);
+  const pendingSnapshotRef = useRef<{
+    assetIds: string[];
+    pendingCount: number;
+  }>({ assetIds: [], pendingCount: 0 });
+  const pendingNavigationRef = useRef<(() => void) | null>(null);
+
+  const navigateAwayToDrops = useCallback(() => {
+    navigate("/app/drops");
+  }, [navigate]);
+
+  const callDiscardPending = useCallback(
+    async (assetIds: string[]): Promise<void> => {
+      if (assetIds.length === 0) return;
+      try {
+        await fetch(
+          `/app/api/drops/${data.drop.id}/discard-pending`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ assetIds }),
+          },
+        );
+      } catch {
+        // Best-effort — the server-side filter (PENDING_UPLOAD only) keeps
+        // this safe to retry; the merchant is navigating away regardless.
+      }
+    },
+    [data.drop.id],
+  );
+
+  const handleSaveAndExitClick = useCallback(
+    (_event: Event) => {
+      // Open the modal only when there is something to confirm. Otherwise
+      // fall through to a plain navigate (no interruption — the header
+      // yields the click to us entirely).
+      const queued = uploadState.files.filter((f) => f.status === "queued");
+      const interceptNeeded =
+        uploadState.uploadingCount > 0 || queued.length > 0;
+      if (!interceptNeeded) {
+        navigateAwayToDrops();
+        return;
+      }
+
+      // Pin the queued IDs at this moment — see the snapshot-at-open gotcha
+      // above.
+      pendingSnapshotRef.current = {
+        assetIds: queued
+          .map((f) => f.assetId)
+          .filter((id): id is string => id !== null),
+        pendingCount: queued.length,
+      };
+      setSaveExitWaiting(false);
+      shopify.modal.show(SAVE_AND_EXIT_MODAL_ID);
+    },
+    [uploadState, navigateAwayToDrops, shopify],
+  );
+
+  const handleSaveExitWait = useCallback(() => {
+    // Switch to the waiting view. The modal stays open. The useEffect below
+    // is the one that auto-closes the modal once uploads drain.
+    setSaveExitWaiting(true);
+  }, []);
+
+  const handleSaveExitDiscard = useCallback(() => {
+    const snapshot = pendingSnapshotRef.current;
+    // Fire the delete; do NOT await — the merchant is navigating away
+    // regardless. In-flight uploads keep running (UploadController.destroy
+    // is NOT called; the spec forbids aborting because it risks partial
+    // R2 objects).
+    void callDiscardPending(snapshot.assetIds);
+    // Stash the nav for after the modal closes. The button itself has
+    // `command="--hide"` so the WC closes itself; we just drain on
+    // afterhide. The reason we defer: App Bridge dims the admin chrome
+    // outside our iframe while a modal is open, and only un-dims on the
+    // WC's `afterhide` event. Navigating synchronously would leave the
+    // destination page rendered under a stuck overlay.
+    pendingNavigationRef.current = navigateAwayToDrops;
+  }, [callDiscardPending, navigateAwayToDrops]);
+
+  const handleSaveExitCancelWait = useCallback(() => {
+    // The waiting-view cancel button. WC's `command="--hide"` closes the
+    // modal; we just reset the waiting flag for the next open.
+    setSaveExitWaiting(false);
+  }, []);
+
+  // Fires on EVERY close path (button command, dismiss icon, Escape,
+  // backdrop). Reset the waiting flag so a re-open starts in the decision
+  // view. Note we do NOT drain pendingNavigationRef here — only afterhide
+  // does, because App Bridge hasn't finished un-dimming yet at `hide`.
+  const handleSaveExitHide = useCallback(() => {
+    setSaveExitWaiting(false);
+  }, []);
+
+  const handleSaveExitAfterHide = useCallback(() => {
+    const nav = pendingNavigationRef.current;
+    pendingNavigationRef.current = null;
+    if (nav) nav();
+  }, []);
+
+  // While the modal is in waiting view, watch the upload state. Once
+  // nothing is queued AND nothing is uploading, the merchant's wait is
+  // done — close the modal and that's it. We deliberately do NOT
+  // navigate away: "Wait for uploads to finish" is the merchant saying
+  // they want to STAY and let uploads complete. Auto-navigating to
+  // /app/drops would be the opposite of what the button promised. We
+  // also do not call discard-pending: every snapshotted asset has long
+  // since left PENDING_UPLOAD (otherwise we wouldn't be here), so a
+  // delete call would be a no-op anyway, and "I want the uploads"
+  // means leave them alone.
+  useEffect(() => {
+    if (!saveExitWaiting) return;
+    const stillBusy =
+      uploadState.uploadingCount > 0 ||
+      uploadState.files.some((f) => f.status === "queued");
+    if (stillBusy) return;
+
+    shopify.modal.hide(SAVE_AND_EXIT_MODAL_ID);
+  }, [saveExitWaiting, uploadState, shopify]);
+
   if (isMobile) {
     return <MobileBlocker />;
   }
@@ -250,6 +399,18 @@ export default function DropUploadPage() {
         currentStep="upload"
         dropId={data.drop.id}
         dropState={data.drop.state as import("@prisma/client").DropState}
+        onSaveAndExit={handleSaveAndExitClick}
+      />
+
+      <SaveAndExitModal
+        waiting={saveExitWaiting}
+        uploadingCount={uploadState.uploadingCount}
+        pendingCount={pendingSnapshotRef.current.pendingCount}
+        onWait={handleSaveExitWait}
+        onDiscard={handleSaveExitDiscard}
+        onCancelWait={handleSaveExitCancelWait}
+        onHide={handleSaveExitHide}
+        onAfterHide={handleSaveExitAfterHide}
       />
 
       <s-section>
