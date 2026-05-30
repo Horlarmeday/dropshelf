@@ -63,7 +63,17 @@
       "estimatedCost": "Estimated cost: {{count}} credits (you have {{balance}})",
       "processN": "Process {{count}} photos \u2192",
       "mobileBlocker": "DropShelf bulk upload is designed for desktop browsers. Please continue on a desktop to drag your photos.",
-      "mobileBlockerTitle": "Desktop required"
+      "mobileBlockerTitle": "Desktop required",
+      "saveAndExit": {
+        "headline_one": "You have {{uploading}} photo uploading and {{pending}} photos not yet uploaded.",
+        "headline_other": "You have {{uploading}} photos uploading and {{pending}} photos not yet uploaded.",
+        "body_one": "If you exit now, the {{pending}} unuploaded photo will be lost. (Its File handle only lives in the current browser tab.)",
+        "body_other": "If you exit now, the {{pending}} unuploaded photos will be lost. (Their File handles only live in the current browser tab.)",
+        "waitButton": "Wait for uploads to finish",
+        "discardButton": "Exit and discard pending",
+        "waitingProgress_one": "Waiting for {{count}} upload to finish\u2026",
+        "waitingProgress_other": "Waiting for {{count}} uploads to finish\u2026"
+      }
     },
     "processing": {
       "title": "Processing your Drop",
@@ -78,7 +88,8 @@
       "stageBind": "Uploading to Shopify",
       "needsReview": "{{count}} photos need your review when processing completes.",
       "reconnecting": "We lost connection to the pipeline. Reconnecting…",
-      "legend": "✓ done   ⚡ classifying   ☁ uploading"
+      "legend": "✓ done   ⚡ classifying   ☁ uploading",
+      "addMorePhotos": "Add more photos"
     }
   },
   "settings": {

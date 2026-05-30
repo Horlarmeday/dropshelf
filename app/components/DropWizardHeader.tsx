@@ -75,6 +75,13 @@ export interface DropWizardHeaderProps {
   // begun uploading. Computed by the route loader (#12 wires this); the
   // header just renders the inline message when set.
   readonly backBlockedReason?: string | null;
+  // When set, intercepts the Save-and-exit button's submit. The upload
+  // route uses this to show the mid-upload confirmation modal (#17). When
+  // omitted, the legacy direct-post behavior is preserved (DRAFT/SCOPED
+  // wizard steps don't need a modal). The event is the Polaris WC
+  // CallbackEvent — call event.preventDefault() inside to block the form
+  // post.
+  readonly onSaveAndExit?: (event: Event) => void;
 }
 
 export function DropWizardHeader(props: DropWizardHeaderProps) {
@@ -117,10 +124,16 @@ export function DropWizardHeader(props: DropWizardHeaderProps) {
           })}
           <s-stack alignItems="end">
             <saveExit.Form method="post" action="/app/drops">
+              {/* When onSaveAndExit is supplied (the upload route does this
+                while uploads are in flight, #17), the click handler
+                preventDefault()s the submit and opens the modal. Without
+                the prop the button posts directly — DRAFT/SCOPED steps
+                never need the confirmation. */}
               <s-button
                 type="submit"
                 variant="secondary"
                 loading={saveExit.state !== "idle"}
+                onClick={props.onSaveAndExit}
               >
                 {t("drops.wizard.saveAndExit")}
               </s-button>

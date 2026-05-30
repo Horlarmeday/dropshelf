@@ -20,7 +20,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -32,6 +32,7 @@ import { DropWizardHeader } from "../components/DropWizardHeader";
 import { MobileBlocker } from "../components/MobileBlocker";
 import { UploadController, type UploadState } from "../components/UploadController";
 import { UploadThumb } from "../components/UploadThumb";
+import { SaveAndExitModal } from "../components/SaveAndExitModal";
 import { rejectReasonMessage } from "../lib/rate-limit/messages";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -215,6 +216,119 @@ export default function DropUploadPage() {
     }
   }, [data.drop.id, navigate, processing]);
 
+  // ── Save-and-exit modal state (issue #17) ──────────────────────────────
+  //
+  // Three pieces of state:
+  //   * saveExitOpen — whether the modal is mounted/visible.
+  //   * saveExitWaiting — true after the user clicks "Wait for uploads to
+  //     finish"; the modal switches to its waiting view and the parent
+  //     watches uploadState to fire the discard+navigate sequence.
+  //   * pendingSnapshotRef — the queued-asset-IDs captured AT MODAL OPEN.
+  //     This is the prompt's "snapshot at open" gotcha: if we re-derived
+  //     this set at discard time, a file that flipped queued→uploading
+  //     during the wait would be mis-deleted.
+  const [saveExitOpen, setSaveExitOpen] = useState(false);
+  const [saveExitWaiting, setSaveExitWaiting] = useState(false);
+  const pendingSnapshotRef = useRef<{
+    assetIds: string[];
+    pendingCount: number;
+  }>({ assetIds: [], pendingCount: 0 });
+
+  const navigateAwayToDrops = useCallback(() => {
+    navigate("/app/drops");
+  }, [navigate]);
+
+  const callDiscardPending = useCallback(
+    async (assetIds: string[]): Promise<void> => {
+      if (assetIds.length === 0) return;
+      try {
+        await fetch(
+          `/app/api/drops/${data.drop.id}/discard-pending`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ assetIds }),
+          },
+        );
+      } catch {
+        // Best-effort — the server-side filter (PENDING_UPLOAD only) keeps
+        // this safe to retry; for #17 we don't surface the error to the
+        // merchant because they're navigating away regardless.
+      }
+    },
+    [data.drop.id],
+  );
+
+  const handleSaveAndExitClick = useCallback(
+    (event: Event) => {
+      // Only intercept if there is something to confirm. The header's button
+      // sits inside a Form whose default submit goes to /app/drops; when
+      // there are no uploads in flight and nothing queued, we fall through
+      // to that default behavior with no modal interruption.
+      const queued = uploadState.files.filter((f) => f.status === "queued");
+      const interceptNeeded = uploadState.uploadingCount > 0 || queued.length > 0;
+      if (!interceptNeeded) return;
+      event.preventDefault();
+
+      // Snapshot the queued IDs AT THIS MOMENT — the merchant's decision
+      // applies to the files they could see when they opened the dialog.
+      // Files that complete uploading during the wait are not in this set
+      // and won't be deleted.
+      pendingSnapshotRef.current = {
+        assetIds: queued
+          .map((f) => f.assetId)
+          .filter((id): id is string => id !== null),
+        pendingCount: queued.length,
+      };
+      setSaveExitWaiting(false);
+      setSaveExitOpen(true);
+    },
+    [uploadState],
+  );
+
+  const handleSaveExitWait = useCallback(() => {
+    setSaveExitWaiting(true);
+  }, []);
+
+  const handleSaveExitDiscard = useCallback(async () => {
+    const snapshot = pendingSnapshotRef.current;
+    setSaveExitOpen(false);
+    // Fire-and-forget the delete; navigate immediately. In-flight uploads
+    // keep running in the background — UploadController.destroy() is NOT
+    // called (per #17 spec: aborting risks partial R2 objects).
+    void callDiscardPending(snapshot.assetIds);
+    navigateAwayToDrops();
+  }, [callDiscardPending, navigateAwayToDrops]);
+
+  const handleSaveExitClose = useCallback(() => {
+    setSaveExitOpen(false);
+    setSaveExitWaiting(false);
+  }, []);
+
+  // While the modal is in "wait" mode, watch the upload state. Once nothing
+  // is queued AND nothing is uploading, the merchant's wait is over: delete
+  // any leftover PENDING_UPLOAD rows (the snapshot may contain IDs that did
+  // start uploading but failed back to queued; the server filter scopes the
+  // delete to PENDING_UPLOAD so we won't wipe an UPLOADED row by accident),
+  // then navigate to /app/drops.
+  useEffect(() => {
+    if (!saveExitOpen || !saveExitWaiting) return;
+    const stillBusy =
+      uploadState.uploadingCount > 0 ||
+      uploadState.files.some((f) => f.status === "queued");
+    if (stillBusy) return;
+
+    const snapshot = pendingSnapshotRef.current;
+    setSaveExitOpen(false);
+    void callDiscardPending(snapshot.assetIds).then(navigateAwayToDrops);
+  }, [
+    saveExitOpen,
+    saveExitWaiting,
+    uploadState,
+    callDiscardPending,
+    navigateAwayToDrops,
+  ]);
+
   if (isMobile) {
     return <MobileBlocker />;
   }
@@ -250,6 +364,17 @@ export default function DropUploadPage() {
         currentStep="upload"
         dropId={data.drop.id}
         dropState={data.drop.state as import("@prisma/client").DropState}
+        onSaveAndExit={handleSaveAndExitClick}
+      />
+
+      <SaveAndExitModal
+        open={saveExitOpen}
+        waiting={saveExitWaiting}
+        uploadingCount={uploadState.uploadingCount}
+        pendingCount={pendingSnapshotRef.current.pendingCount}
+        onWait={handleSaveExitWait}
+        onDiscard={handleSaveExitDiscard}
+        onClose={handleSaveExitClose}
       />
 
       <s-section>
