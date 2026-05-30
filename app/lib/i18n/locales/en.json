@@ -10,10 +10,15 @@
       "newDrop": "New Drop"
     },
     "empty": {
-      "title": "Ready for your next Fashion Drop",
-      "value": "Transform raw lookbook or studio photos into live product variants in a single, unified step",
+      "title": "Run a Drop",
+      "value": "Turn raw lookbook photos into live product variants in one flow.",
       "cta": "Run your first Drop",
-      "howItWorks": "How DropShelf works"
+      "howItWorks": "How DropShelf works",
+      "valueProps": {
+        "bgRemoval": "Background removed in seconds",
+        "matching": "Auto-matched to variants",
+        "upload": "Uploaded to Shopify, all in one flow"
+      }
     },
     "wizard": {
       "saveAndExit": "Save and exit",
