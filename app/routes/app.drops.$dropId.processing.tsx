@@ -16,7 +16,7 @@
 // Polaris Web Components only (ADR 0005). React renders the host elements.
 
 import type { LoaderFunctionArgs } from "react-router";
-import { redirect, useLoaderData, useNavigate } from "react-router";
+import { redirect, useFetcher, useLoaderData, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -169,11 +169,20 @@ export default function ProcessingPage() {
   const { assets: liveAssets, dropState, isReconnecting } = useEventSource(
     data.dropId,
   );
+  const addMore = useFetcher();
 
   // Elapsed time from first mount, for the linear ETA estimate.
   const [startedAt] = useState(() => Date.now());
   const [emailOn, setEmailOn] = useState(data.emailWhenDone);
   const [emailPending, setEmailPending] = useState(false);
+
+  // "Add more photos" — only the live-SSE state matters here. The loader's
+  // state is the initial snapshot; if the Drop completes mid-view the SSE
+  // hook updates dropState and we hide the affordance without a reload.
+  // The action returns a 302 to /app/drops/new/upload?dropId=..., which the
+  // fetcher follows natively — no client-side navigate() needed.
+  const effectiveState = (dropState ?? data.state) as DropState;
+  const canAddMore = effectiveState === "PROCESSING";
 
   const counts = useMemo(
     () => deriveCounts(data.assets, liveAssets),
@@ -240,10 +249,26 @@ export default function ProcessingPage() {
           : t("drops.processing.emailWhenDone")}
       </s-button>
 
+      {canAddMore && (
+        <addMore.Form
+          slot="secondary-action"
+          method="post"
+          action={`/app/api/drops/${data.dropId}/add-more-photos`}
+        >
+          <s-button
+            type="submit"
+            variant="tertiary"
+            loading={addMore.state !== "idle"}
+          >
+            {t("drops.processing.addMorePhotos")}
+          </s-button>
+        </addMore.Form>
+      )}
+
       <DropWizardHeader
         currentStep="processing"
         dropId={data.dropId}
-        dropState={(dropState ?? data.state) as DropState}
+        dropState={effectiveState}
       />
 
       <s-section>
