@@ -28,7 +28,7 @@ import { requireActiveSubscription } from "../lib/auth/requireActiveSubscription
 import { signGet } from "../lib/r2/storage";
 import { DropWizardHeader } from "../components/DropWizardHeader";
 import { ProgressBar } from "../components/ProgressBar";
-import { StageRow } from "../components/StageRow";
+import { StageRow, type StageRowStatus } from "../components/StageRow";
 import {
   VirtualizedThumbGrid,
   type ThumbGridAsset,
@@ -154,6 +154,16 @@ function deriveCounts(
   return { done, total, bgRemoval, classify, bind };
 }
 
+// Per-stage status for the checklist UI. The pipeline runs stages in
+// parallel, so multiple stages can be "active" at once — every stage with
+// in-flight work (0 < done < total) expands to show its progress bar;
+// untouched (done === 0) and finished (done >= total) stages collapse.
+function stageStatus(done: number, total: number): StageRowStatus {
+  if (total === 0 || done === 0) return "upcoming";
+  if (done >= total) return "completed";
+  return "active";
+}
+
 function formatEta(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
@@ -176,6 +186,16 @@ export default function ProcessingPage() {
   const [emailOn, setEmailOn] = useState(data.emailWhenDone);
   const [emailPending, setEmailPending] = useState(false);
 
+  // "Taking a moment" tip banner — surfaced after 30s on the page so the
+  // merchant understands they can close the tab and let email-when-done
+  // carry the rest. Kept reactive (not just startedAt-derived) so render
+  // updates when the threshold crosses without depending on another tick.
+  const [slowElapsed, setSlowElapsed] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setSlowElapsed(true), 30_000);
+    return () => window.clearTimeout(id);
+  }, []);
+
   // "Add more photos" — only the live-SSE state matters here. The loader's
   // state is the initial snapshot; if the Drop completes mid-view the SSE
   // hook updates dropState and we hide the affordance without a reload.
@@ -197,12 +217,24 @@ export default function ProcessingPage() {
   // live count is a follow-up. Shown only when > 0, per the wireframe.
   const pendingReviewCount = data.pendingReviewCount;
 
-  const eta = useMemo(() => {
-    if (counts.done === 0 || counts.done >= counts.total) return null;
+  // ETA has three real states, not two — the previous (null | number)
+  // shape collapsed "no data yet" and "all assets bound" into the same
+  // null, which is why the page showed "Estimating…" with three full
+  // bars. We now distinguish them so the render can speak honestly:
+  //   estimating  — counts.done === 0, can't extrapolate yet.
+  //   done        — counts.done >= counts.total, work is finished and
+  //                 we're waiting for the server to flip dropState to
+  //                 COMPLETED before the auto-redirect fires.
+  //   { seconds } — linear extrapolation from elapsed / done.
+  const eta = useMemo<
+    "estimating" | "done" | { seconds: number }
+  >(() => {
+    if (counts.total > 0 && counts.done >= counts.total) return "done";
+    if (counts.done === 0) return "estimating";
     const elapsedSec = (Date.now() - startedAt) / 1000;
     const perAsset = elapsedSec / counts.done;
     const remaining = counts.total - counts.done;
-    return perAsset * remaining;
+    return { seconds: perAsset * remaining };
   }, [counts.done, counts.total, startedAt]);
 
   // Auto-redirect when the Drop advances to COMPLETED mid-view.
@@ -238,9 +270,20 @@ export default function ProcessingPage() {
 
   return (
     <s-page heading={t("drops.processing.title")}>
+      {/* Action slots on s-page must hold bare s-button elements — wrapping
+        a button in <addMore.Form slot="secondary-actions"> puts the slot
+        on the form and Polaris ignores it (see project_polaris_layout_rules
+        memory). Slot name is "secondary-actions" (plural) per Polaris docs
+        — singular "secondary-action" is silently dropped and the button
+        lands in the page body. Both buttons stay in secondary-actions
+        because the Processing screen has no merchant-driven "next step"
+        (forward motion auto-fires on COMPLETED); Add more carries
+        variant="primary" to be visually dominant within that slot, Email
+        is variant="secondary" so it actually renders as a button rather
+        than as bare tertiary text. */}
       <s-button
-        slot="secondary-action"
-        variant="tertiary"
+        slot="secondary-actions"
+        variant="secondary"
         loading={emailPending}
         onClick={toggleEmail}
       >
@@ -250,19 +293,19 @@ export default function ProcessingPage() {
       </s-button>
 
       {canAddMore && (
-        <addMore.Form
-          slot="secondary-action"
-          method="post"
-          action={`/app/api/drops/${data.dropId}/add-more-photos`}
+        <s-button
+          slot="secondary-actions"
+          variant="primary"
+          loading={addMore.state !== "idle"}
+          onClick={() =>
+            addMore.submit(null, {
+              method: "post",
+              action: `/app/api/drops/${data.dropId}/add-more-photos`,
+            })
+          }
         >
-          <s-button
-            type="submit"
-            variant="tertiary"
-            loading={addMore.state !== "idle"}
-          >
-            {t("drops.processing.addMorePhotos")}
-          </s-button>
-        </addMore.Form>
+          {t("drops.processing.addMorePhotos")}
+        </s-button>
       )}
 
       <DropWizardHeader
@@ -279,60 +322,96 @@ export default function ProcessingPage() {
             </s-banner>
           )}
 
+          {slowElapsed && !emailOn && counts.done < counts.total && (
+            <s-banner tone="info">
+              <s-paragraph>
+                {t("drops.processing.slowTipPrefix")}
+                <s-link
+                  href="javascript:void(0)"
+                  onClick={() => {
+                    void toggleEmail();
+                  }}
+                >
+                  {t("drops.processing.slowTipCta")}
+                </s-link>
+              </s-paragraph>
+            </s-banner>
+          )}
+
           {/* Overall progress */}
           <s-box padding="large" borderWidth="base" borderRadius="base">
-            <s-stack direction="block" gap="large" alignItems="center">
-              <s-heading>
-                {t("drops.processing.photosCount", {
-                  done: counts.done,
-                  total: counts.total,
-                })}
-              </s-heading>
+            <s-stack direction="block" gap="base large-100" alignItems="center">
+              <s-stack direction="inline" gap="base">
+                <s-heading>
+                  {t("drops.processing.photosCount", {
+                    done: counts.done,
+                    total: counts.total,
+                  })}
+                </s-heading>
+                <s-text color="subdued">
+                  {eta === "estimating"
+                    ? t("drops.processing.etaEstimating")
+                    : eta === "done"
+                      ? t("drops.processing.etaAllDone")
+                      : t("drops.processing.eta", {
+                          eta: formatEta(eta.seconds),
+                        })}
+                </s-text>
+              </s-stack>
               <s-box inlineSize="100%">
-                <ProgressBar value={counts.done} max={counts.total} size="large" />
+                <ProgressBar
+                  value={counts.done}
+                  max={counts.total}
+                  size="large"
+                />
               </s-box>
-              <s-text color="subdued">
-                {eta === null
-                  ? t("drops.processing.etaEstimating")
-                  : t("drops.processing.eta", { eta: formatEta(eta) })}
-              </s-text>
             </s-stack>
           </s-box>
 
-          {/* Per-stage breakdown */}
+          {/* Per-stage breakdown — checklist style: collapsed lines for
+            completed/upcoming stages, full row with bar for in-flight
+            stages. Looser gap so the active row's bar breathes a bit
+            without dwarfing the collapsed rows around it. */}
           <s-box padding="large" borderWidth="base" borderRadius="base">
-            <s-stack direction="block" gap="base">
+            <s-stack direction="block" gap="large-100">
               <s-heading>{t("drops.processing.stagesHeading")}</s-heading>
               <StageRow
                 label={t("drops.processing.stageBgRemoval")}
                 done={counts.bgRemoval}
                 total={counts.total}
+                status={stageStatus(counts.bgRemoval, counts.total)}
               />
               <StageRow
                 label={t("drops.processing.stageClassify")}
                 done={counts.classify}
                 total={counts.total}
+                status={stageStatus(counts.classify, counts.total)}
               />
               <StageRow
                 label={t("drops.processing.stageBind")}
                 done={counts.bind}
                 total={counts.total}
+                status={stageStatus(counts.bind, counts.total)}
               />
             </s-stack>
           </s-box>
 
-          {/* Virtualized thumbnail grid */}
+          {/* Virtualized thumbnail grid — tone-colored badges in each cell
+            corner are self-explanatory (green ✓ = done, red ⚠ = error,
+            etc.), so the prior text legend below has been removed. */}
           <s-box padding="large" borderWidth="base" borderRadius="base">
-            <s-stack direction="block" gap="base">
-              <VirtualizedThumbGrid assets={data.assets} liveAssets={liveAssets} />
-              <s-text color="subdued">{t("drops.processing.legend")}</s-text>
-            </s-stack>
+            <VirtualizedThumbGrid
+              assets={data.assets}
+              liveAssets={liveAssets}
+            />
           </s-box>
 
           {pendingReviewCount > 0 && (
             <s-banner tone="info">
               <s-text>
-                {t("drops.processing.needsReview", { count: pendingReviewCount })}
+                {t("drops.processing.needsReview", {
+                  count: pendingReviewCount,
+                })}
               </s-text>
             </s-banner>
           )}

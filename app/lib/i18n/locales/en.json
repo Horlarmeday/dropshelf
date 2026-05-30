@@ -80,8 +80,9 @@
     "processing": {
       "title": "Processing your Drop",
       "photosCount": "{{done}} of {{total}} photos",
-      "etaEstimating": "Estimating…",
-      "eta": "ETA {{eta}}",
+      "etaEstimating": "(Estimating…)",
+      "eta": "(ETA {{eta}})",
+      "etaAllDone": "(All done — finalizing…)",
       "emailWhenDone": "Email me when done",
       "emailWhenDoneOn": "We'll email you when it's done",
       "stagesHeading": "Pipeline stages",
@@ -90,8 +91,17 @@
       "stageBind": "Uploading to Shopify",
       "needsReview": "{{count}} photos need your review when processing completes.",
       "reconnecting": "We lost connection to the pipeline. Reconnecting…",
-      "legend": "✓ done   ⚡ classifying   ☁ uploading",
-      "addMorePhotos": "Add more photos"
+      "addMorePhotos": "Add more photos",
+      "statusTooltip": {
+        "queued": "Queued",
+        "bgRemoval": "Removing background…",
+        "matching": "Matching to variants…",
+        "uploading": "Uploading to Shopify…",
+        "done": "Done",
+        "error": "Error"
+      },
+      "slowTipPrefix": "Tip: Large media batch processing taking a moment? You can safely close this tab. ",
+      "slowTipCta": "Click here to get emailed when your drop is live."
     }
   },
   "settings": {
