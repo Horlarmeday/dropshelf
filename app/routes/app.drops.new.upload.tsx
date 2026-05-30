@@ -346,10 +346,14 @@ export default function DropUploadPage() {
 
   // While the modal is in waiting view, watch the upload state. Once
   // nothing is queued AND nothing is uploading, the merchant's wait is
-  // done: stash the discard+nav, then ask App Bridge to hide the modal.
-  // hide → afterhide → drain → /app/drops. Server-side filter scopes
-  // deletes to PENDING_UPLOAD so a snapshot ID that did finish uploading
-  // mid-wait is safely ignored.
+  // done — close the modal and that's it. We deliberately do NOT
+  // navigate away: "Wait for uploads to finish" is the merchant saying
+  // they want to STAY and let uploads complete. Auto-navigating to
+  // /app/drops would be the opposite of what the button promised. We
+  // also do not call discard-pending: every snapshotted asset has long
+  // since left PENDING_UPLOAD (otherwise we wouldn't be here), so a
+  // delete call would be a no-op anyway, and "I want the uploads"
+  // means leave them alone.
   useEffect(() => {
     if (!saveExitWaiting) return;
     const stillBusy =
@@ -357,18 +361,8 @@ export default function DropUploadPage() {
       uploadState.files.some((f) => f.status === "queued");
     if (stillBusy) return;
 
-    const snapshot = pendingSnapshotRef.current;
-    pendingNavigationRef.current = () => {
-      void callDiscardPending(snapshot.assetIds).then(navigateAwayToDrops);
-    };
     shopify.modal.hide(SAVE_AND_EXIT_MODAL_ID);
-  }, [
-    saveExitWaiting,
-    uploadState,
-    callDiscardPending,
-    navigateAwayToDrops,
-    shopify,
-  ]);
+  }, [saveExitWaiting, uploadState, shopify]);
 
   if (isMobile) {
     return <MobileBlocker />;

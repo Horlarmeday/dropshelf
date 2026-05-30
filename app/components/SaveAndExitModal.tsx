@@ -71,10 +71,12 @@ export interface SaveAndExitModalProps {
 export function SaveAndExitModal(props: SaveAndExitModalProps) {
   const { t } = useTranslation();
 
+  // Headline is stable text in the waiting view — the live count belongs
+  // in the body so the title doesn't shimmer "5… 4… 3… uploads still in
+  // progress" or end with a misleading "Waiting for 0 uploads to finish"
+  // flash at the moment of close.
   const headline = props.waiting
-    ? t("drops.upload.saveAndExit.waitingProgress", {
-        count: props.uploadingCount,
-      })
+    ? t("drops.upload.saveAndExit.waitingHeadline")
     : t("drops.upload.saveAndExit.headline", {
         count: props.uploadingCount + props.pendingCount,
         uploading: props.uploadingCount,
