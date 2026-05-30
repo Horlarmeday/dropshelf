@@ -37,13 +37,21 @@ describe("transitionAsset", () => {
       ).toBe<AssetPipelineStatus>("REJECTED");
     });
 
+    // BINDING_TO_SHOPIFY → REJECTED was added in #18 to support the Review
+    // Queue rejecting a binding whose asset was parked at BINDING_TO_SHOPIFY
+    // by #17's bind-failure routing.
+    it("MERCHANT_REJECTED from BINDING_TO_SHOPIFY → REJECTED (issue #18)", () => {
+      expect(
+        transitionAsset(asset("BINDING_TO_SHOPIFY"), { kind: "MERCHANT_REJECTED" }),
+      ).toBe<AssetPipelineStatus>("REJECTED");
+    });
+
     it.each([
       "PENDING_UPLOAD",
       "UPLOADED",
       "BG_REMOVING",
       "BG_REMOVED",
       "CLASSIFYING",
-      "BINDING_TO_SHOPIFY",
     ] as const)("MERCHANT_REJECTED from %s throws IllegalTransitionError", (from) => {
       expect(() =>
         transitionAsset(asset(from), { kind: "MERCHANT_REJECTED" }),

@@ -48,6 +48,13 @@ const TABLE: Readonly<
   BINDING_TO_SHOPIFY: {
     BIND_DONE: "BOUND",
     PERMANENT_FAILURE: "FAILED",
+    // Issue #18 + #17 coordination: when bind-shopify fails persistently, #17
+    // routes the Binding to PENDING_REVIEW while leaving the Asset parked at
+    // BINDING_TO_SHOPIFY. If the merchant then rejects in the Review Queue,
+    // the asset has to terminate from this state. Additive (no existing call
+    // site fires MERCHANT_REJECTED from BINDING_TO_SHOPIFY); does not affect
+    // any other edge in the table.
+    MERCHANT_REJECTED: "REJECTED",
   },
   // Terminal states accept no events.
   BOUND: {},
