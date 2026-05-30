@@ -72,7 +72,8 @@
         "waitButton": "Wait for uploads to finish",
         "discardButton": "Exit and discard pending",
         "waitingProgress_one": "Waiting for {{count}} upload to finish\u2026",
-        "waitingProgress_other": "Waiting for {{count}} uploads to finish\u2026"
+        "waitingProgress_other": "Waiting for {{count}} uploads to finish\u2026",
+        "cancelWaitButton": "Cancel"
       }
     },
     "processing": {

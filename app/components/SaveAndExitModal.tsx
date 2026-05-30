@@ -1,49 +1,38 @@
 // SaveAndExitModal — the mid-upload confirmation modal (issue #17).
 //
-// Wraps Polaris's <s-modal> with the exact copy from the issue spec. Shown
-// only when the merchant clicks Save-and-exit while there are uploads in
-// flight (uploadingCount > 0) or queued (pending > 0); otherwise the
-// DropWizardHeader's form posts directly and this modal never mounts.
+// Always-mounted <s-modal> with a stable `id`. The parent controls visibility
+// via the App Bridge JS API (`shopify.modal.show(id)` / `shopify.modal.hide(id)`)
+// from useAppBridge(), NOT via imperative method calls on a ref. This is the
+// canonical control surface documented by Shopify; we burned multiple HITL
+// rounds learning the hard way that direct showOverlay()/hideOverlay()
+// from a ref leaves the WC in a half-bootstrapped state where the dismiss
+// icon doesn't work and events don't fire.
 //
-// Two paths:
+// Slot rules (also documented, also learned the hard way):
+//   - `slot="primary-action"` — exactly one button, `variant="primary"`.
+//     A destructive primary uses `variant="primary" tone="critical"` (mirrors
+//     Shopify's own "Delete product?" example).
+//   - `slot="secondary-actions"` — buttons with `variant="secondary"` or
+//     `variant="auto"` only. Any other variant gets silently dropped by the
+//     WC's slot validator, which is why our "Exit and discard pending"
+//     button vanished when we previously put a primary-toned button there.
 //
-//   1. "Wait for uploads to finish" (primary). The modal stays open and
-//      switches to a "waiting…" view that ticks down as uploads complete.
-//      When the count hits zero AND there are no queued files left, the
-//      parent navigates to /app/drops. The queued-IDs snapshot is taken
-//      AT MODAL OPEN (in the parent) — see app.drops.new.upload.tsx — so
-//      a file that flips queued→uploading during the wait isn't deleted.
+// Buttons close the modal via `command="--hide"` + `commandFor=<modal-id>`.
+// onClick still fires (for the side effects — discard fetch, navigation
+// stash, etc.) and runs alongside the WC's own close command.
 //
-//   2. "Exit and discard pending" (critical). The parent calls
-//      /app/api/drops/:dropId/discard-pending with the snapshot IDs and
-//      navigates immediately. In-flight uploads keep running in the
-//      background — UploadController.destroy() is NOT called here; the
-//      issue explicitly forbids aborting (wastes bandwidth, risks
-//      partial R2 objects).
-//
-// This component is a thin presentation layer. It does not own any state
-// beyond what's passed in; the snapshot logic, the wait-and-navigate loop,
-// and the discard-pending fetch all live in the upload route.
+// Two button states:
+//   1. Decision view: "Exit and discard pending" (destructive primary) +
+//      "Wait for uploads to finish" (secondary).
+//   2. Waiting view: just "Cancel waiting" (secondary, command="--hide")
+//      so the merchant is never trapped. The Wait useEffect in the parent
+//      drives the auto-close when uploads drain.
 
 import { useTranslation } from "react-i18next";
-import { useEffect, useRef } from "react";
 
-type SModalElement = HTMLElementTagNameMap["s-modal"];
+export const SAVE_AND_EXIT_MODAL_ID = "save-and-exit-modal";
 
 export interface SaveAndExitModalProps {
-  /** Drives the underlying <s-modal>'s show/hide. */
-  readonly open: boolean;
-  /** Fired when the user dismisses the modal (Escape, backdrop). */
-  readonly onClose: () => void;
-  /**
-   * Fired AFTER <s-modal>'s `afterhide` event — i.e. after the modal has
-   * fully closed AND App Bridge has un-dimmed the admin chrome that sits
-   * outside our iframe. Navigate from here, never from inside the click
-   * handler: synchronous navigation unmounts the modal element before
-   * `afterhide` can fire, App Bridge never sees the un-dim signal, and
-   * the destination page renders under a stuck chrome overlay.
-   */
-  readonly onAfterHide?: () => void;
   /** Number of files currently mid-XHR upload (from UploadController state). */
   readonly uploadingCount: number;
   /**
@@ -54,95 +43,103 @@ export interface SaveAndExitModalProps {
   readonly pendingCount: number;
   /**
    * True after the user clicked "Wait for uploads to finish" — the modal
-   * switches to the waiting view (live count, no buttons). The parent flips
-   * this back to false on actual navigation.
+   * switches to the waiting view (live count, no decision buttons). The
+   * parent flips this back to false on actual navigation.
    */
   readonly waiting: boolean;
-  /** Click handler for the primary button ("Wait for uploads to finish"). */
+  /** Click handler for the secondary button ("Wait for uploads to finish"). */
   readonly onWait: () => void;
-  /** Click handler for the critical button ("Exit and discard pending"). */
+  /** Click handler for the destructive primary ("Exit and discard pending"). */
   readonly onDiscard: () => void;
+  /** Click handler for the waiting-view "Cancel waiting" escape hatch. */
+  readonly onCancelWait: () => void;
+  /**
+   * Fired by <s-modal>'s `hide` event. Use this — not the click handlers —
+   * as the navigation seam, because every close path (button command,
+   * dismiss icon, Escape, backdrop click) fires `hide`. The button onClicks
+   * only run if the merchant uses that specific path.
+   */
+  readonly onHide?: () => void;
+  /**
+   * Fired by <s-modal>'s `afterhide` event. The WC has fully closed and
+   * App Bridge has un-dimmed the admin chrome that sits outside our iframe.
+   * Safe to navigate from here.
+   */
+  readonly onAfterHide?: () => void;
 }
 
 export function SaveAndExitModal(props: SaveAndExitModalProps) {
   const { t } = useTranslation();
-  const ref = useRef<SModalElement | null>(null);
 
-  // Drive the imperative show/hide. <s-modal> is a Polaris WC popover —
-  // `open` is the React-shaped prop we expose; under the hood we call the
-  // element's showOverlay()/hideOverlay() methods. We do this in an effect
-  // so it runs after the element is in the DOM (the ref is null on first
-  // render).
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (props.open) {
-      el.showOverlay?.();
-    } else {
-      el.hideOverlay?.();
-    }
-  }, [props.open]);
+  const headline = props.waiting
+    ? t("drops.upload.saveAndExit.waitingProgress", {
+        count: props.uploadingCount,
+      })
+    : t("drops.upload.saveAndExit.headline", {
+        count: props.uploadingCount + props.pendingCount,
+        uploading: props.uploadingCount,
+        pending: props.pendingCount,
+      });
 
-  const headline = t("drops.upload.saveAndExit.headline", {
-    count: props.uploadingCount + props.pendingCount,
-    uploading: props.uploadingCount,
-    pending: props.pendingCount,
-  });
-
-  const body = t("drops.upload.saveAndExit.body", {
-    count: props.pendingCount,
-    pending: props.pendingCount,
-  });
-
-  const waitingCopy = t("drops.upload.saveAndExit.waitingProgress", {
-    count: props.uploadingCount,
-  });
+  const body = props.waiting
+    ? t("drops.upload.saveAndExit.waitingProgress", {
+        count: props.uploadingCount,
+      })
+    : t("drops.upload.saveAndExit.body", {
+        count: props.pendingCount,
+        pending: props.pendingCount,
+      });
 
   return (
-    // The `accessibilityLabel` attribute is REQUIRED by <s-modal> (per the
-    // Polaris WC docs). Without it the element silently degrades: the
-    // runtime doesn't bootstrap its <dialog>, hideOverlay() becomes a no-op
-    // returning undefined, and the show/hide/afterhide events never fire.
-    // We caught this when a Discard click did nothing and the in-browser
-    // diagnostic showed `m.hideOverlay()` returning `undefined` with zero
-    // events. Always supply both `heading` (visible) and `accessibilityLabel`
-    // (screen-reader override of heading per the docs).
     <s-modal
-      ref={ref}
+      id={SAVE_AND_EXIT_MODAL_ID}
       heading={headline}
       accessibilityLabel={headline}
-      onHide={props.onClose}
+      onHide={props.onHide}
       onAfterHide={props.onAfterHide}
     >
+      <s-paragraph>{body}</s-paragraph>
+
       {props.waiting ? (
-        <s-paragraph>{waitingCopy}</s-paragraph>
-      ) : (
-        <s-paragraph>{body}</s-paragraph>
-      )}
-      {/* Action buttons live in the documented slots — the WC manages
-        layout, hierarchy, and focus order for slotted actions. Putting them
-        in the body (as I tried first) renders them but may not wire the
-        Polaris button click semantics correctly. Hide both buttons in the
-        waiting view: the merchant chose Wait and has no decision left to
-        make until the queue drains. */}
-      {!props.waiting && (
-        <s-button
-          slot="primary-action"
-          variant="primary"
-          onClick={props.onWait}
-        >
-          {t("drops.upload.saveAndExit.waitButton")}
-        </s-button>
-      )}
-      {!props.waiting && (
+        // Waiting view: only an escape hatch so the merchant is never trapped.
+        // The Wait useEffect in the parent watches uploadState and will
+        // auto-fire shopify.modal.hide() once uploads drain.
         <s-button
           slot="secondary-actions"
-          variant="primary"
-          tone="critical"
-          onClick={props.onDiscard}
+          variant="secondary"
+          commandFor={SAVE_AND_EXIT_MODAL_ID}
+          command="--hide"
+          onClick={props.onCancelWait}
         >
-          {t("drops.upload.saveAndExit.discardButton")}
+          {t("drops.upload.saveAndExit.cancelWaitButton")}
         </s-button>
+      ) : (
+        <>
+          {/* Destructive primary: the documented Polaris pattern (mirrors
+            the "Delete product?" example in Shopify docs). variant="primary"
+            with tone="critical" goes in the primary-action slot. */}
+          <s-button
+            slot="primary-action"
+            variant="primary"
+            tone="critical"
+            commandFor={SAVE_AND_EXIT_MODAL_ID}
+            command="--hide"
+            onClick={props.onDiscard}
+          >
+            {t("drops.upload.saveAndExit.discardButton")}
+          </s-button>
+          {/* Wait is the de-emphasized choice (the merchant stays on the
+            page) so it goes in secondary-actions as `variant="secondary"`.
+            No command="--hide" — clicking Wait switches the modal to the
+            waiting view; the modal stays open. */}
+          <s-button
+            slot="secondary-actions"
+            variant="secondary"
+            onClick={props.onWait}
+          >
+            {t("drops.upload.saveAndExit.waitButton")}
+          </s-button>
+        </>
       )}
     </s-modal>
   );
