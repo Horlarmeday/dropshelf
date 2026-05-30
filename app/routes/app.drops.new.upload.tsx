@@ -234,6 +234,16 @@ export default function DropUploadPage() {
     pendingCount: number;
   }>({ assetIds: [], pendingCount: 0 });
 
+  // The "close then navigate" synchronization seam. App Bridge dims the
+  // admin chrome outside our iframe when an <s-modal> opens and un-dims
+  // when the modal fires its `afterhide` event. If we navigate
+  // synchronously after setSaveExitOpen(false), React unmounts the modal
+  // element before `afterhide` fires — App Bridge never sees the un-dim
+  // signal and the destination page renders under a stuck chrome overlay.
+  // We stash the post-close navigation here and drain it from the modal's
+  // onAfterHide callback, which fires after the WC's close completes.
+  const pendingNavigationRef = useRef<(() => void) | null>(null);
+
   const navigateAwayToDrops = useCallback(() => {
     navigate("/app/drops");
   }, [navigate]);
@@ -293,14 +303,20 @@ export default function DropUploadPage() {
     setSaveExitWaiting(true);
   }, []);
 
-  const handleSaveExitDiscard = useCallback(async () => {
+  const handleSaveExitDiscard = useCallback(() => {
     const snapshot = pendingSnapshotRef.current;
-    setSaveExitOpen(false);
-    // Fire-and-forget the delete; navigate immediately. In-flight uploads
-    // keep running in the background — UploadController.destroy() is NOT
-    // called (per #17 spec: aborting risks partial R2 objects).
+    // Kick off the delete fire-and-forget; the server is the source of
+    // truth and the merchant is navigating away regardless. In-flight
+    // uploads keep running in the background — UploadController.destroy()
+    // is NOT called (#17 spec: aborting risks partial R2 objects).
     void callDiscardPending(snapshot.assetIds);
-    navigateAwayToDrops();
+
+    // Queue the navigation for AFTER the modal closes (see
+    // pendingNavigationRef comment above). Closing is synchronous in
+    // React state but the WC's `afterhide` event is async — onAfterHide
+    // drains this ref once the WC has finished.
+    pendingNavigationRef.current = navigateAwayToDrops;
+    setSaveExitOpen(false);
   }, [callDiscardPending, navigateAwayToDrops]);
 
   const handleSaveExitClose = useCallback(() => {
@@ -308,12 +324,22 @@ export default function DropUploadPage() {
     setSaveExitWaiting(false);
   }, []);
 
+  // Fired by <s-modal>'s `afterhide` event — the WC has completed its
+  // close and App Bridge has had a chance to un-dim the admin chrome.
+  // Now it is safe to navigate.
+  const handleSaveExitAfterHide = useCallback(() => {
+    const nav = pendingNavigationRef.current;
+    pendingNavigationRef.current = null;
+    setSaveExitWaiting(false);
+    if (nav) nav();
+  }, []);
+
   // While the modal is in "wait" mode, watch the upload state. Once nothing
-  // is queued AND nothing is uploading, the merchant's wait is over: delete
-  // any leftover PENDING_UPLOAD rows (the snapshot may contain IDs that did
-  // start uploading but failed back to queued; the server filter scopes the
-  // delete to PENDING_UPLOAD so we won't wipe an UPLOADED row by accident),
-  // then navigate to /app/drops.
+  // is queued AND nothing is uploading, the merchant's wait is over: queue
+  // the discard+nav for after the modal closes, and ask the modal to close.
+  // Server-side filter scopes deletes to PENDING_UPLOAD so we won't wipe an
+  // UPLOADED row by accident if a snapshot ID happened to finish during the
+  // wait.
   useEffect(() => {
     if (!saveExitOpen || !saveExitWaiting) return;
     const stillBusy =
@@ -322,8 +348,10 @@ export default function DropUploadPage() {
     if (stillBusy) return;
 
     const snapshot = pendingSnapshotRef.current;
+    pendingNavigationRef.current = () => {
+      void callDiscardPending(snapshot.assetIds).then(navigateAwayToDrops);
+    };
     setSaveExitOpen(false);
-    void callDiscardPending(snapshot.assetIds).then(navigateAwayToDrops);
   }, [
     saveExitOpen,
     saveExitWaiting,
@@ -378,6 +406,7 @@ export default function DropUploadPage() {
         onWait={handleSaveExitWait}
         onDiscard={handleSaveExitDiscard}
         onClose={handleSaveExitClose}
+        onAfterHide={handleSaveExitAfterHide}
       />
 
       <s-section>

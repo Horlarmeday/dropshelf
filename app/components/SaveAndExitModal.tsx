@@ -35,6 +35,15 @@ export interface SaveAndExitModalProps {
   readonly open: boolean;
   /** Fired when the user dismisses the modal (Escape, backdrop). */
   readonly onClose: () => void;
+  /**
+   * Fired AFTER <s-modal>'s `afterhide` event — i.e. after the modal has
+   * fully closed AND App Bridge has un-dimmed the admin chrome that sits
+   * outside our iframe. Navigate from here, never from inside the click
+   * handler: synchronous navigation unmounts the modal element before
+   * `afterhide` can fire, App Bridge never sees the un-dim signal, and
+   * the destination page renders under a stuck chrome overlay.
+   */
+  readonly onAfterHide?: () => void;
   /** Number of files currently mid-XHR upload (from UploadController state). */
   readonly uploadingCount: number;
   /**
@@ -90,7 +99,12 @@ export function SaveAndExitModal(props: SaveAndExitModalProps) {
   });
 
   return (
-    <s-modal ref={ref} heading={headline} onHide={props.onClose}>
+    <s-modal
+      ref={ref}
+      heading={headline}
+      onHide={props.onClose}
+      onAfterHide={props.onAfterHide}
+    >
       {props.waiting ? (
         <s-stack direction="block" gap="base">
           <s-paragraph>{waitingCopy}</s-paragraph>
