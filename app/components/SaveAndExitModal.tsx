@@ -99,30 +99,50 @@ export function SaveAndExitModal(props: SaveAndExitModalProps) {
   });
 
   return (
+    // The `accessibilityLabel` attribute is REQUIRED by <s-modal> (per the
+    // Polaris WC docs). Without it the element silently degrades: the
+    // runtime doesn't bootstrap its <dialog>, hideOverlay() becomes a no-op
+    // returning undefined, and the show/hide/afterhide events never fire.
+    // We caught this when a Discard click did nothing and the in-browser
+    // diagnostic showed `m.hideOverlay()` returning `undefined` with zero
+    // events. Always supply both `heading` (visible) and `accessibilityLabel`
+    // (screen-reader override of heading per the docs).
     <s-modal
       ref={ref}
       heading={headline}
+      accessibilityLabel={headline}
       onHide={props.onClose}
       onAfterHide={props.onAfterHide}
     >
       {props.waiting ? (
-        <s-stack direction="block" gap="base">
-          <s-paragraph>{waitingCopy}</s-paragraph>
-        </s-stack>
+        <s-paragraph>{waitingCopy}</s-paragraph>
       ) : (
-        <s-stack direction="block" gap="base">
-          <s-paragraph>{body}</s-paragraph>
-          <s-stack direction="inline" gap="base">
-            <s-button variant="primary" onClick={props.onWait}>
-              {t("drops.upload.saveAndExit.waitButton")}
-            </s-button>
-            {/* Destructive primary: variant primary with tone critical is
-              the Polaris convention for "Exit and discard pending". */}
-            <s-button variant="primary" tone="critical" onClick={props.onDiscard}>
-              {t("drops.upload.saveAndExit.discardButton")}
-            </s-button>
-          </s-stack>
-        </s-stack>
+        <s-paragraph>{body}</s-paragraph>
+      )}
+      {/* Action buttons live in the documented slots — the WC manages
+        layout, hierarchy, and focus order for slotted actions. Putting them
+        in the body (as I tried first) renders them but may not wire the
+        Polaris button click semantics correctly. Hide both buttons in the
+        waiting view: the merchant chose Wait and has no decision left to
+        make until the queue drains. */}
+      {!props.waiting && (
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          onClick={props.onWait}
+        >
+          {t("drops.upload.saveAndExit.waitButton")}
+        </s-button>
+      )}
+      {!props.waiting && (
+        <s-button
+          slot="secondary-actions"
+          variant="primary"
+          tone="critical"
+          onClick={props.onDiscard}
+        >
+          {t("drops.upload.saveAndExit.discardButton")}
+        </s-button>
       )}
     </s-modal>
   );
