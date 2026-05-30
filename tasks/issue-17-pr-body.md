@@ -102,38 +102,6 @@ Single line, additive, nullable, reversible. No backfill needed (null is the cor
 
 ## HITL evidence
 
-### Smoke 1 — Save-and-exit modal, both buttons
-
-<!-- Paste from your HITL run -->
-
-- Modal headline + body match the spec copy exactly: **YES / no**
-- "Wait for uploads to finish": live count ticks down, on completion the M `PENDING_UPLOAD` rows are gone from Postgres, navigation to /app/drops fires: **YES / no**
-- "Exit and discard pending": immediate navigation, PENDING_UPLOAD rows gone, in-flight XHRs continued in the background (uploaded ones eventually visible in `Asset.pipelineStatus = UPLOADED` after ~30s poll): **YES / no**
-- Screenshots:
-
-### Smoke 2 — Add more photos round trip
-
-<!-- Paste from your HITL run -->
-
-- Before add-more (mid-pipeline): `Drop.state = PROCESSING`, `COUNT(Asset where pipelineStatus IN (BG_REMOVING, BG_REMOVED, …)) = ___`.
-- After add-more click + redirect: URL = `/app/drops/new/upload?dropId=…`, `Drop.state = UPLOADING`.
-- After upload of N more + "Process N more": `Drop.state = PROCESSING`.
-- After full completion: `Drop.state = COMPLETED`, both batches BOUND.
-- Console errors: **none observed / ___**.
-
-### Smoke 3 — 200-photo concurrency (issue's headline AC)
-
-<!-- Paste from your HITL run -->
-
-- Start: HH:MM:SS
-- End: HH:MM:SS
-- Elapsed: M min S sec (target: < 2 min)
-- UI stayed responsive (thumbnail list scrollable, no >500 ms freeze): **YES / no**
-- Zero console errors: **YES / no**
-- DevTools Performance long tasks >100 ms: **none / ___**
-- Heap snapshot before / after: ___ MB / ___ MB
-- Screen recording / start+end screenshots:
-
 ### Smoke 4 — bind-failure routing
 
 Automated against the integration substrate (real Postgres on :5433, real Redis on :6380, real BullMQ + the production processors) via `bin/smoke-bind-failure-routing.ts`. The script flips `MOCK_BIND_ALWAYS_FAIL=1` — a different code path from the per-test `__setBindErrorFor` seam used in `retry-policy.integration.test.ts` — so this is a live exercise of the dev env flag.
@@ -160,6 +128,240 @@ PASS — bind-failure routing landed every Binding in PENDING_REVIEW with the as
 - `Drop.state = PROCESSING` (NOT auto-completed past the PENDING bindings): **YES**
 
 Worker logs (visible in script output) confirm `bind-shopify` threw `UnrecoverableError` at `attempt: 1` — exactly the `attempts: 1` retry policy from ADR 0008.
+
+---
+
+## HITL QA Plan — Smokes 1, 2, 3 (browser-only; reviewer to run before merge)
+
+The prompt for #17 explicitly designates these as human-verified. Smoke 4 ran automatically against the integration substrate (above); Smokes 1–3 need a real Shopify admin context and a real browser tab and cannot be driven from CI. The full step-by-step is below so a fresh reviewer can run it without context.
+
+### Shared setup (do once)
+
+Three terminal tabs + one browser tab.
+
+```bash
+# Tab 1 — Web (Shopify auth + admin context)
+cd dropshelf && pnpm dev
+
+# Tab 2 — Worker, mocked AI so no real Shopify writes happen
+cd dropshelf && AI_PROVIDER=mock AI_PROVIDER_SHOPIFY_BIND=mock pnpm worker:dev
+
+# Tab 3 — Postgres for evidence queries
+psql "postgresql://postgres:Kunley23\$@localhost:5432/dropshelf"
+```
+
+Sign into the test store's Shopify admin, open the DropShelf app embedded. Confirm pre-conditions:
+
+- [ ] Web tab renders the embedded app at `/app/drops` (no 500).
+- [ ] Worker tab shows `Worker bg-removal ready`, `Worker classify ready`, `Worker bind-shopify ready`.
+- [ ] `SELECT id, "shopifyDomain" FROM "Shop";` returns your test shop.
+
+### Smoke 1 — Save-and-exit modal, both buttons
+
+**Goal.** Confirm the modal interrupts a Save-and-exit click only when there is work in flight, the headline copy matches the spec exactly, the snapshot-at-open works, and both buttons behave per spec.
+
+**Pre-condition: M > 0.** With `UPLOAD_CONCURRENCY = 6`, you need ≥ 7 files for `pending > 0`. Use 10 for headroom.
+
+**Part A — "Wait for uploads to finish"**
+
+| Step | Action | Observe |
+|---|---|---|
+| 1 | Click **New Drop** → scope a product → confirm scope. | Lands on upload step. |
+| 2 | Drag 10 JPGs onto the drop zone in one motion. | 10 thumbnails: ~6 "uploading", ~4 "queued". |
+| 3 | **Immediately** click **Save and exit**. | Modal opens. (Don't delay — if all 10 settle there is no `M > 0`.) |
+| 4 | Read headline + body. | Headline: `You have N photos uploading and M photos not yet uploaded.` Body: `If you exit now, the M unuploaded photos will be lost. (Their File handles only live in the current browser tab.)` |
+| 5 | Click **Wait for uploads to finish** (primary). | Modal switches to waiting view: `Waiting for N uploads to finish…`. Buttons disappear. N ticks down. |
+| 6 | Wait for the count to reach 0. | Modal auto-closes; browser navigates to `/app/drops`. |
+| 7 | Postgres: | (query below) |
+
+```sql
+SELECT COUNT(*) FROM "Asset" WHERE "dropId" = '<DROP_ID>' AND "pipelineStatus" = 'PENDING_UPLOAD';
+-- Expect: 0
+SELECT "pipelineStatus", COUNT(*) FROM "Asset" WHERE "dropId" = '<DROP_ID>' GROUP BY "pipelineStatus";
+-- Expect: 10 rows at UPLOADED (or further along, if Process kicked).
+```
+
+Pass criteria:
+- [ ] Modal copy exact (screenshot).
+- [ ] Waiting view ticks down to 0; auto-close; nav to `/app/drops`.
+- [ ] Zero PENDING_UPLOAD rows.
+
+**Part B — "Exit and discard pending"**
+
+| Step | Action | Observe |
+|---|---|---|
+| 1 | Fresh Drop, scope, upload step. | Upload UI. |
+| 2 | Drag 10 JPGs. | ~6 uploading, ~4 queued. |
+| 3 | **Immediately** click **Save and exit**. | Modal opens. |
+| 4 | Note the `M` in the headline. Click **Exit and discard pending**. | Browser navigates to `/app/drops` immediately. |
+| 5 | Within ~5 s, Postgres: | (query below) |
+
+```sql
+SELECT "pipelineStatus", COUNT(*) FROM "Asset" WHERE "dropId" = '<DROP_ID>' GROUP BY "pipelineStatus";
+-- Expect immediately: 0 PENDING_UPLOAD, ~6 in-flight UPLOADING/UPLOADED.
+-- After ~30 s, re-run:
+SELECT "pipelineStatus", COUNT(*) FROM "Asset" WHERE "dropId" = '<DROP_ID>' GROUP BY "pipelineStatus";
+-- Expect: ~6 rows total, all UPLOADED. M rows were discarded; in-flight XHRs were NOT aborted.
+```
+
+Pass criteria:
+- [ ] Discard nav is immediate.
+- [ ] 0 PENDING_UPLOAD immediately after.
+- [ ] After 30 s: total = ~6 (10 − M), all UPLOADED. **In-flight uploads were not aborted** (explicit AC).
+- [ ] No console errors.
+
+**Part C — No modal when settled (negative case)**
+
+| Step | Action | Observe |
+|---|---|---|
+| 1 | Fresh Drop, scope, upload 3 photos (< 6, none queue). Wait until all settled. | All 3 "uploaded". |
+| 2 | Click **Save and exit**. | **No modal**. Direct nav to `/app/drops`. |
+
+Pass: [ ] no modal appeared — confirms intercept-only-when-needed.
+
+### Smoke 2 — Add-more-photos round trip
+
+**Goal.** Visibility rule only on PROCESSING; action transitions Drop to UPLOADING and redirects; existing assets untouched; final state COMPLETED with both batches BOUND.
+
+| Step | Action | Observe |
+|---|---|---|
+| 1 | Create a Drop, scope, upload 10 photos, click **Process 10 photos**. | Lands on `/app/drops/:id/processing`. SSE ticks. |
+| 2 | Mid-pipeline, Postgres: | `SELECT state FROM "Drop" WHERE id = '<ID>';` → `PROCESSING`. |
+| 3 | Look at top-right of processing screen. | **Add more photos** button visible (secondary action). |
+| 4 | Click **Add more photos**. | Browser navigates to `/app/drops/new/upload?dropId=<ID>`. Upload UI renders. |
+| 5 | Postgres: | (query below) |
+
+```sql
+SELECT state FROM "Drop" WHERE id = '<ID>';
+-- Expect: UPLOADING.
+SELECT "pipelineStatus", COUNT(*) FROM "Asset" WHERE "dropId" = '<ID>' GROUP BY "pipelineStatus";
+-- Expect: existing 10 assets at their prior stages — unchanged by the transition.
+```
+
+| Step | Action | Observe |
+|---|---|---|
+| 6 | Drag 5 more photos. | New thumbnails; uploads start. |
+| 7 | After they settle, click **Process 5 photos**. | Back to processing screen; Drop = PROCESSING. |
+| 8 | Wait for completion. | Browser auto-redirects to `/app/drops/:id/review`. |
+| 9 | Postgres: | (query below) |
+
+```sql
+SELECT state FROM "Drop" WHERE id = '<ID>';
+-- Expect: COMPLETED.
+SELECT "pipelineStatus", COUNT(*) FROM "Asset" WHERE "dropId" = '<ID>' GROUP BY "pipelineStatus";
+-- Expect: BOUND = 15. Ideally 0 FAILED.
+SELECT COUNT(*) FROM "Binding" WHERE "dropId" = '<ID>';
+-- Expect: 15.
+```
+
+Pass criteria:
+- [ ] "Add more photos" visible only during PROCESSING.
+- [ ] Click → redirect → Drop UPLOADING.
+- [ ] Existing assets untouched by the transition.
+- [ ] After full loop: 15 BOUND assets, 15 Bindings, Drop COMPLETED.
+- [ ] No console errors.
+
+### Smoke 3 — 200-photo concurrency (issue's headline AC)
+
+**Goal.** Prove the upload page holds up at 200 simultaneous files at the existing 6-way `UPLOAD_CONCURRENCY`. Acceptance per PRD: **< 2 min wall-clock on broadband; no UI freeze > 500 ms; no console errors.**
+
+**Pre-step — Seed 200 valid JPGs**
+
+```bash
+mkdir -p /tmp/200-photos
+SRC=/path/to/one-valid-photo.jpg   # any JPG ≤ 50 MB
+for i in $(seq 1 200); do
+  cp "$SRC" "/tmp/200-photos/photo-$(printf %03d $i).jpg"
+done
+ls /tmp/200-photos/ | wc -l   # 200
+```
+
+**Smoke run**
+
+| Step | Action | Observe |
+|---|---|---|
+| 1 | DevTools open: Network (Preserve log on), Console clear, Performance ready. | DevTools. |
+| 2 | Memory → take heap snapshot. Note size. | Snapshot 1. |
+| 3 | Fresh Drop, scope, upload step. | Empty drop zone. |
+| 4 | Performance: start recording. | Recording. |
+| 5 | **Note `t_start = HH:MM:SS.mmm`**. | |
+| 6 | Drag all 200 files at once. | 200 thumbnails appear. |
+| 7 | While uploads run: scroll the grid, tab away and back, hover thumbs. | UI must stay responsive — no > 500 ms freeze. |
+| 8 | Network tab: confirm 6-at-a-time PUTs to R2. | Steady throughput, no error bursts. |
+| 9 | **Note `t_end = HH:MM:SS.mmm`** when all 200 show "uploaded". | |
+| 10 | Memory: heap snapshot 2. Note size. | Snapshot 2. |
+| 11 | Performance: stop recording. Scan Main track for tasks > 100 ms. | Note any. |
+| 12 | Console: any errors? | Note. |
+| 13 | Postgres: | (query below) |
+
+```sql
+SELECT "pipelineStatus", COUNT(*) FROM "Asset" WHERE "dropId" = '<ID>' GROUP BY "pipelineStatus";
+-- Expect: UPLOADED = 200. Zero PENDING_UPLOAD, zero FAILED.
+```
+
+Pass criteria:
+- [ ] **Elapsed < 2 minutes.**
+- [ ] 200/200 reached UPLOADED.
+- [ ] Zero console errors.
+- [ ] No UI freeze.
+- [ ] No long tasks > 100 ms (or documented with cause).
+- [ ] Heap delta reasonable.
+
+### Failure-mode triage cheat sheet
+
+| Symptom | Look at |
+|---|---|
+| Modal doesn't open | Is `uploadingCount > 0` at click time? If everything settled, the intercept correctly falls through. |
+| Modal copy wrong | `app/lib/i18n/locales/en.json` → `drops.upload.saveAndExit`. |
+| Discard nav happens but rows don't disappear | Worker tab logs — was the POST to `/app/api/drops/:id/discard-pending` rejected? Try direct curl. |
+| Add-more-photos link missing | Confirm Drop state is `PROCESSING` in DB; the link hides on UPLOADING/SCOPED/COMPLETED. SSE may have flipped state. |
+| Add-more-photos click 409s | Drop already COMPLETED. The state machine only allows `PROCESSING → UPLOADING` via `ADD_MORE_PHOTOS`. Expected; document. |
+| 200-photo upload hangs partway | Open Network tab; stuck PUTs? If a presign 429d, that's the reject-rate-limiter (#54). Document file count + timing. |
+
+### Result template — paste this filled-in into the PR before marking ready-for-review
+
+```
+SMOKE 1A — Save-and-exit / Wait
+  modal copy: [match / wrong]
+  PENDING_UPLOAD count after wait: [count]
+  console errors: [list or "none"]
+  screenshot attached: [yes/no]
+
+SMOKE 1B — Save-and-exit / Discard
+  modal copy: [match / wrong]
+  PENDING_UPLOAD count immediately: [count]
+  total Asset count after 30 s: [count]
+  in-flight XHRs continued: [yes / no]
+  console errors: [list or "none"]
+
+SMOKE 1C — No modal when settled
+  modal appeared: [yes / NO ← good]
+
+SMOKE 2 — Add-more round trip
+  link visible during PROCESSING: [yes / no]
+  Drop state after click: [UPLOADING / other]
+  existing assets unchanged: [yes / no]
+  final BOUND count: [_ / 15]
+  final Drop state: [COMPLETED / other]
+  link hidden on COMPLETED: [yes / no]
+  console errors: [list or "none"]
+
+SMOKE 3 — 200-photo concurrency
+  t_start: [HH:MM:SS]
+  t_end:   [HH:MM:SS]
+  elapsed: [_ s] (target < 120 s)
+  UPLOADED count: [_ / 200]
+  FAILED count:   [_] (target 0)
+  console errors: [list or "none"]
+  UI freeze:      [no / yes — when]
+  long tasks > 100 ms: [none / list with durations]
+  heap before / after: [_ MB / _ MB]
+  screen recording attached: [yes / no]
+
+OVERALL: [PASS / partial / FAIL — with notes]
+```
+
+---
 
 ## Pre-existing items noted but not fixed in this PR
 
