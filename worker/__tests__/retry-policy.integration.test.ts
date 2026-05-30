@@ -321,7 +321,10 @@ describe("retry-policy — bind-shopify MissingShopAuthError keeps existing FAIL
     const { __setBindErrorFor } = await import(
       "../../app/lib/ai/mock/shopifyBind"
     );
-    __setBindErrorFor(assetId, new MissingShopAuthError("re-install required"));
+    __setBindErrorFor(
+      assetId,
+      new MissingShopAuthError(shopId, "token_expired"),
+    );
 
     await startWorkers(queues, workers);
   });

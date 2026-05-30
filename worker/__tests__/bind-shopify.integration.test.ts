@@ -416,7 +416,7 @@ describe("bind-shopify worker — MissingShopAuthError", () => {
 });
 
 describe("bind-shopify worker — productUpdate userErrors", () => {
-  it("transitions asset to FAILED and does not attach to variant", async () => {
+  it("routes Binding to PENDING_REVIEW with failureReason; Asset stays BINDING_TO_SHOPIFY (#17)", async () => {
     const s = await seed({ role: "HERO" });
     const fake = makeFakeTransport({
       productUpdate: () => ({
@@ -435,10 +435,18 @@ describe("bind-shopify worker — productUpdate userErrors", () => {
       expect(fake.opCounts.productUpdate).toBe(1);
       expect(fake.opCounts.productVariantAppendMedia).toBe(0);
 
+      // Per issue #17: persistent bind failures route the Binding into the
+      // Review Queue rather than marking the Asset FAILED. The Asset stays
+      // at BINDING_TO_SHOPIFY (non-terminal so the Drop holds in
+      // PROCESSING); the Binding carries the underlying error message.
       const finalAsset = await prisma.asset.findUniqueOrThrow({ where: { id: s.assetId } });
-      expect(finalAsset.pipelineStatus).toBe("FAILED");
-      expect(finalAsset.failureReason).toContain("shopify_bind_error");
-      expect(finalAsset.failureReason).toContain("invalid source");
+      expect(finalAsset.pipelineStatus).toBe("BINDING_TO_SHOPIFY");
+      expect(finalAsset.failureReason).toBeNull();
+
+      const finalBinding = await prisma.binding.findUniqueOrThrow({ where: { id: s.bindingId } });
+      expect(finalBinding.reviewState).toBe("PENDING_REVIEW");
+      expect(finalBinding.failureReason).toContain("shopify_bind_error");
+      expect(finalBinding.failureReason).toContain("invalid source");
     } finally {
       await cleanupSeed(s);
     }
@@ -446,7 +454,7 @@ describe("bind-shopify worker — productUpdate userErrors", () => {
 });
 
 describe("bind-shopify worker — productVariantAppendMedia userErrors", () => {
-  it("transitions asset to FAILED after media was created (orphan documented)", async () => {
+  it("routes Binding to PENDING_REVIEW after media was created (orphan documented; #17)", async () => {
     const s = await seed({ role: "HERO" });
     const binding = await prisma.binding.findUniqueOrThrow({ where: { id: s.bindingId } });
     const fake = makeFakeTransport({
@@ -471,9 +479,18 @@ describe("bind-shopify worker — productVariantAppendMedia userErrors", () => {
       expect(fake.opCounts.productUpdate).toBe(1);
       expect(fake.opCounts.productVariantAppendMedia).toBe(1);
 
+      // #17: persistent bind failure surfaces in the Review Queue via the
+      // Binding, not as a terminal-FAILED Asset. The orphaned mediaImage
+      // is still documented elsewhere (see the original comment in this
+      // test's context); reconciliation is the Review-Queue merchant
+      // action, owned by #18.
       const finalAsset = await prisma.asset.findUniqueOrThrow({ where: { id: s.assetId } });
-      expect(finalAsset.pipelineStatus).toBe("FAILED");
-      expect(finalAsset.failureReason).toContain("shopify_bind_error");
+      expect(finalAsset.pipelineStatus).toBe("BINDING_TO_SHOPIFY");
+      expect(finalAsset.failureReason).toBeNull();
+
+      const finalBinding = await prisma.binding.findUniqueOrThrow({ where: { id: s.bindingId } });
+      expect(finalBinding.reviewState).toBe("PENDING_REVIEW");
+      expect(finalBinding.failureReason).toContain("shopify_bind_error");
     } finally {
       await cleanupSeed(s);
     }
