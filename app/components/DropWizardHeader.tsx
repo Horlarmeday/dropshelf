@@ -17,7 +17,7 @@
 // to /app/drops.
 
 import type { DropState } from "@prisma/client";
-import { useFetcher } from "react-router";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
 type WizardStep = "scope" | "upload" | "processing" | "review" | "summary";
@@ -86,9 +86,28 @@ export interface DropWizardHeaderProps {
 
 export function DropWizardHeader(props: DropWizardHeaderProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const enabledUpTo = highestEnabledIndex(props.dropState);
   const currentIndex = STEP_ORDER.indexOf(props.currentStep);
-  const saveExit = useFetcher();
+
+  // Save-and-exit click. Two code paths:
+  //
+  //   1. Caller supplied an onSaveAndExit override (the upload route does
+  //      this while uploads are in flight, #17). We yield to the override —
+  //      it inspects UploadController state and decides whether to open the
+  //      mid-upload confirmation modal.
+  //
+  //   2. No override (DRAFT/SCOPED/PROCESSING/etc., or upload step with
+  //      nothing in flight). Plain navigate('/app/drops'). The legacy form
+  //      posted to /app/drops, but that route has no action and threw
+  //      'Route does not have an action' on click; this is the fix.
+  const handleSaveAndExit = (event: Event) => {
+    if (props.onSaveAndExit) {
+      props.onSaveAndExit(event);
+      return;
+    }
+    navigate("/app/drops");
+  };
 
   return (
     <s-box paddingBlockEnd="large-200">
@@ -123,21 +142,18 @@ export function DropWizardHeader(props: DropWizardHeaderProps) {
             );
           })}
           <s-stack alignItems="end">
-            <saveExit.Form method="post" action="/app/drops">
-              {/* When onSaveAndExit is supplied (the upload route does this
-                while uploads are in flight, #17), the click handler
-                preventDefault()s the submit and opens the modal. Without
-                the prop the button posts directly — DRAFT/SCOPED steps
-                never need the confirmation. */}
-              <s-button
-                type="submit"
-                variant="secondary"
-                loading={saveExit.state !== "idle"}
-                onClick={props.onSaveAndExit}
-              >
-                {t("drops.wizard.saveAndExit")}
-              </s-button>
-            </saveExit.Form>
+            {/* Plain button — no form wrapper. The legacy <saveExit.Form
+              method='post' action='/app/drops'> crashed because /app/drops
+              has no action; even where the form did navigate, a
+              type='submit' s-button alongside an onClick interceptor
+              double-submits (the Polaris WC click event and the form
+              submit are independent — preventDefault() on the WC event
+              does not stop the form). Handling navigation in JS sidesteps
+              both bugs and lets the upload route's interceptor open the
+              modal without racing a background form post. */}
+            <s-button variant="secondary" onClick={handleSaveAndExit}>
+              {t("drops.wizard.saveAndExit")}
+            </s-button>
           </s-stack>
         </s-stack>
 

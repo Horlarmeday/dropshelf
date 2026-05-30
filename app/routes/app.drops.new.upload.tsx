@@ -260,15 +260,18 @@ export default function DropUploadPage() {
   );
 
   const handleSaveAndExitClick = useCallback(
-    (event: Event) => {
-      // Only intercept if there is something to confirm. The header's button
-      // sits inside a Form whose default submit goes to /app/drops; when
-      // there are no uploads in flight and nothing queued, we fall through
-      // to that default behavior with no modal interruption.
+    (_event: Event) => {
+      // The override fully owns the click — the header yields entirely
+      // when this prop is set (see DropWizardHeader.handleSaveAndExit).
+      // So we must handle both branches here: open the modal if there's
+      // work in flight, OR navigate away ourselves if nothing is queued
+      // and nothing is uploading.
       const queued = uploadState.files.filter((f) => f.status === "queued");
       const interceptNeeded = uploadState.uploadingCount > 0 || queued.length > 0;
-      if (!interceptNeeded) return;
-      event.preventDefault();
+      if (!interceptNeeded) {
+        navigateAwayToDrops();
+        return;
+      }
 
       // Snapshot the queued IDs AT THIS MOMENT — the merchant's decision
       // applies to the files they could see when they opened the dialog.
@@ -283,7 +286,7 @@ export default function DropUploadPage() {
       setSaveExitWaiting(false);
       setSaveExitOpen(true);
     },
-    [uploadState],
+    [uploadState, navigateAwayToDrops],
   );
 
   const handleSaveExitWait = useCallback(() => {
