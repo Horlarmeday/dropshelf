@@ -107,6 +107,26 @@
       },
       "slowTipPrefix": "Tip: Large media batch processing taking a moment? You can safely close this tab. ",
       "slowTipCta": "Click here to get emailed when your drop is live."
+    },
+    "review": {
+      "title": "Review {{count}} matches",
+      "titleOne": "Review 1 match",
+      "subheading": "Sorted by confidence — lowest first.",
+      "empty": "Nothing to review. All photos matched cleanly.",
+      "matchConfidence": "Match confidence: {{pct}}%",
+      "product": "Product",
+      "color": "Color",
+      "role": "Role",
+      "roleHero": "Hero",
+      "roleGallery": "Gallery",
+      "accept": "Accept ✓",
+      "reject": "Reject",
+      "shopifyFailureReason": "Shopify said: {{reason}}",
+      "finishDrop": "Finish Drop →",
+      "finishDropDisabledHelp": "Resolve all items first.",
+      "rollbackBanner": "Couldn't save your decision.",
+      "retry": "Retry",
+      "swatchMissingTitle": "No color reference for this color yet"
     }
   },
   "settings": {
