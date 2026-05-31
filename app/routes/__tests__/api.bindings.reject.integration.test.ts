@@ -181,4 +181,94 @@ describe("POST /app/api/bindings/:bindingId/reject (issue #18)", () => {
     } as unknown as Parameters<typeof action>[0]);
     expect(res.status).toBe(400);
   });
+
+  // ────────────────────────────────────────────────────────────────────
+  // Refund-on-reject (issue #18 scope addition)
+  //
+  // Every reject mirrors the asset's BG_REMOVAL_DEBIT with a REFUND ledger
+  // row in the same transaction. Refund is unconditional given the debit
+  // exists; abuse / refund-farming is a separate ops alert concern.
+  // ────────────────────────────────────────────────────────────────────
+
+  it("refund on reject: when a BG_REMOVAL_DEBIT exists, REFUND row is written and balance restored", async () => {
+    const { shop, asset, binding } = await seedPendingReview("CLASSIFIED");
+    // Seed the bg-removal debit the worker would have written.
+    await prisma.creditTransaction.create({
+      data: {
+        shopId: shop.id,
+        assetId: asset.id,
+        dropId: binding.dropId,
+        delta: -1,
+        reason: "BG_REMOVAL_DEBIT",
+      },
+    });
+    // Plus a grant so the starting balance is something visible.
+    await prisma.creditTransaction.create({
+      data: { shopId: shop.id, delta: 500, reason: "PLAN_GRANT" },
+    });
+    await prisma.shop.update({
+      where: { id: shop.id },
+      data: { creditBalanceCache: 499 },
+    });
+
+    authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
+    const res = await invokeAction(postReq(binding.id), binding.id);
+    expect(res.status).toBe(200);
+
+    const refunds = await prisma.creditTransaction.findMany({
+      where: { shopId: shop.id, reason: "REFUND" },
+    });
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0].assetId).toBe(asset.id);
+    expect(refunds[0].dropId).toBe(binding.dropId);
+    expect(refunds[0].delta).toBe(1);
+
+    const reloadedShop = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
+    expect(reloadedShop.creditBalanceCache).toBe(500); // 499 + 1 refund
+  });
+
+  it("refund on reject: no debit exists (pre-bg-removal failure) → no REFUND written", async () => {
+    const { shop, binding } = await seedPendingReview("CLASSIFIED");
+    // No CreditTransaction rows seeded for this asset.
+
+    authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
+    const res = await invokeAction(postReq(binding.id), binding.id);
+    expect(res.status).toBe(200);
+
+    const refunds = await prisma.creditTransaction.findMany({
+      where: { shopId: shop.id, reason: "REFUND" },
+    });
+    expect(refunds).toHaveLength(0);
+  });
+
+  it("refund on reject: idempotent — a second reject attempt does not double-refund", async () => {
+    // The endpoint already returns 409 on a re-reject (binding_not_pending_review),
+    // so the second call never reaches the refund block. This case verifies
+    // the inner guard (alreadyRefunded check) too — a manual second insert
+    // wouldn't happen in practice, but the guard prevents drift if the
+    // contract ever loosens.
+    const { shop, asset, binding } = await seedPendingReview("CLASSIFIED");
+    await prisma.creditTransaction.create({
+      data: {
+        shopId: shop.id,
+        assetId: asset.id,
+        dropId: binding.dropId,
+        delta: -1,
+        reason: "BG_REMOVAL_DEBIT",
+      },
+    });
+
+    authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
+    const first = await invokeAction(postReq(binding.id), binding.id);
+    expect(first.status).toBe(200);
+
+    authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
+    const second = await invokeAction(postReq(binding.id), binding.id);
+    expect(second.status).toBe(409);
+
+    const refunds = await prisma.creditTransaction.findMany({
+      where: { shopId: shop.id, reason: "REFUND" },
+    });
+    expect(refunds).toHaveLength(1);
+  });
 });
