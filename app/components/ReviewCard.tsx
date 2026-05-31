@@ -25,7 +25,11 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { BindingRole, BindingReviewState } from "@prisma/client";
+import type {
+  BindingRole,
+  BindingReviewReason,
+  BindingReviewState,
+} from "@prisma/client";
 
 import { ColorSwatch } from "./ColorSwatch";
 
@@ -52,6 +56,11 @@ export interface ReviewCardBinding {
   readonly proposedVariantShopifyId: string | null;
   readonly proposedColor: string | null;
   readonly proposedRole: BindingRole | null;
+  // Issue #18 — why this binding is here (set by the worker at classify
+  // time): LOW_MATTING_CONFIDENCE → look at the cutout, LOW_CHIP_CONFIDENCE
+  // → look at the proposed chips. Null when the binding is failure-driven
+  // (#17) or pre-#18 legacy.
+  readonly reviewReason: BindingReviewReason | null;
   readonly failureReason: string | null;
 }
 
@@ -298,6 +307,29 @@ export function ReviewCard({
               <s-text type="strong">
                 {t("drops.review.matchConfidence", { pct: confidencePct })}
               </s-text>
+            )}
+
+            {/* Why-am-I-here chip (issue #18 scope addition). Tells the
+                merchant where to look: at the matted output or at the
+                proposed chips. Failure-driven bindings (#17) carry a null
+                reviewReason and surface their cause via failureReason
+                below — no chip in that case to avoid duplicating the
+                signal. */}
+            {binding.reviewReason !== null && (
+              <s-badge
+                tone={
+                  binding.reviewReason === "LOW_MATTING_CONFIDENCE"
+                    ? "warning"
+                    : "caution"
+                }
+                icon={
+                  binding.reviewReason === "LOW_MATTING_CONFIDENCE"
+                    ? "image-magic"
+                    : "question-circle"
+                }
+              >
+                {t(`drops.review.reason.${binding.reviewReason}`)}
+              </s-badge>
             )}
 
             {binding.failureReason !== null && (

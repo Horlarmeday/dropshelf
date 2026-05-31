@@ -122,6 +122,10 @@
       "accept": "Accept ✓",
       "reject": "Reject",
       "shopifyFailureReason": "Shopify said: {{reason}}",
+      "reason": {
+        "LOW_MATTING_CONFIDENCE": "Check the cutout",
+        "LOW_CHIP_CONFIDENCE": "Check the match"
+      },
       "finishDrop": "Finish Drop →",
       "finishDropDisabledHelp": "Resolve all items first.",
       "rollbackBanner": "Couldn't save your decision.",

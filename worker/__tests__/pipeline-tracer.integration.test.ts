@@ -247,6 +247,11 @@ describe("pipeline tracer — low-confidence VLM", () => {
 
     const binding = await prisma.binding.findUniqueOrThrow({ where: { assetId } });
     expect(binding.reviewState).toBe("PENDING_REVIEW");
+    // Issue #18 scope addition: a plain low-VLM-confidence review carries
+    // LOW_CHIP_CONFIDENCE so the Review Queue UI can tell the merchant to
+    // look at the proposed chips (vs LOW_MATTING_CONFIDENCE → look at the
+    // cutout).
+    expect(binding.reviewReason).toBe("LOW_CHIP_CONFIDENCE");
 
     const bindQueue = queues.find((q) => q.name === "bind-shopify") as Queue<BindShopifyJobData>;
     const bindJob = await bindQueue.getJob(`${assetId}--bind`);

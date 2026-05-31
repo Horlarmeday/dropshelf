@@ -89,6 +89,11 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       proposedVariantShopifyId: true,
       proposedColor: true,
       proposedRole: true,
+      // reviewReason distinguishes LOW_MATTING_CONFIDENCE (look at the
+      // matted output) from LOW_CHIP_CONFIDENCE (look at the proposed
+      // chips). The Review Queue surfaces which path landed the binding
+      // here so the merchant knows what to look at.
+      reviewReason: true,
       failureReason: true,
       asset: { select: { id: true, r2KeyProcessed: true, r2KeyRaw: true } },
     },
@@ -110,6 +115,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       proposedVariantShopifyId: b.proposedVariantShopifyId,
       proposedColor: b.proposedColor,
       proposedRole: b.proposedRole,
+      reviewReason: b.reviewReason,
       failureReason: b.failureReason,
     })),
   );
