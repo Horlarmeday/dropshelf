@@ -18,7 +18,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { redirect, useLoaderData, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import db from "../db.server";
 import { authenticate } from "../shopify.server";
@@ -181,6 +181,14 @@ export default function ReviewQueuePage() {
   );
   const [finishPending, setFinishPending] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
+  // Synchronous double-click guard. setFinishPending is async (React batches
+  // it through the next render), so a second click in the same animation
+  // frame still sees finishPending === false in the captured closure and
+  // would POST a second time — the second request then races the worker's
+  // auto-completion (worker/lib/maybeCompleteDrop.ts fires PIPELINE_DRAINED
+  // from bind-shopify et al.) and lands 409 invalid_drop_state on a Drop
+  // the merchant only "clicked once".
+  const finishInFlightRef = useRef(false);
 
   // Wrap the loader-supplied object in the .get accessor the ReviewCard
   // expects. Stable identity so memoization in the card holds.
@@ -214,28 +222,50 @@ export default function ReviewQueuePage() {
   );
 
   const handleFinish = useCallback(async () => {
-    if (finishPending || bindings.length > 0) return;
+    if (finishInFlightRef.current || bindings.length > 0) return;
+    finishInFlightRef.current = true;
     setFinishPending(true);
     setFinishError(null);
     try {
       const res = await fetch(`/app/api/drops/${data.dropId}/finish`, {
         method: "POST",
       });
-      if (!res.ok) {
-        const body = (await res
-          .json()
-          .catch(() => ({}))) as { reason?: string };
-        setFinishError(body.reason ?? t("drops.review.rollbackBanner"));
-        setFinishPending(false);
+      if (res.ok) {
+        const body = (await res.json()) as { redirectTo: string };
+        navigate(body.redirectTo);
         return;
       }
-      const body = (await res.json()) as { redirectTo: string };
-      navigate(body.redirectTo);
+      // Catch-up path: the worker can win the race against the click —
+      // bind-shopify (and every terminal worker hop) calls
+      // maybeCompleteDrop, which fires PIPELINE_DRAINED → COMPLETED the
+      // moment all assets are terminal and zero bindings remain
+      // PENDING_REVIEW. When that happens the server returns 409
+      // invalid_drop_state with detail.state === "COMPLETED"; the merchant
+      // didn't do anything wrong, they just clicked a button the worker
+      // had already retired. Forward them to /summary — the same place
+      // the loader's COMPLETED → /summary redirect would land them on a
+      // fresh page load.
+      const body = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        detail?: { state?: string };
+      };
+      if (
+        body.code === "invalid_drop_state" &&
+        (body.detail?.state === "COMPLETED" ||
+          body.detail?.state === "ARCHIVED")
+      ) {
+        navigate(`/app/drops/${data.dropId}/summary`);
+        return;
+      }
+      setFinishError(t("drops.review.rollbackBanner"));
+      setFinishPending(false);
+      finishInFlightRef.current = false;
     } catch {
       setFinishError(t("drops.review.rollbackBanner"));
       setFinishPending(false);
+      finishInFlightRef.current = false;
     }
-  }, [bindings.length, finishPending, data.dropId, navigate, t]);
+  }, [bindings.length, data.dropId, navigate, t]);
 
   const pendingReviewCount = bindings.length;
   const titleKey =
