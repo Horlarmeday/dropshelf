@@ -35,6 +35,9 @@ const LEGAL_EDGES: ReadonlyArray<readonly [AssetPipelineStatus, AssetPipelineSta
   ["CLASSIFIED", "FAILED"],
   ["BINDING_TO_SHOPIFY", "BOUND"],
   ["BINDING_TO_SHOPIFY", "FAILED"],
+  // Issue #18 — Review Queue Reject can terminate an asset parked at
+  // BINDING_TO_SHOPIFY by #17's bind-failure routing.
+  ["BINDING_TO_SHOPIFY", "REJECTED"],
   ["UPLOADED", "FAILED"],
 ];
 
@@ -101,19 +104,24 @@ describe("canTransitionAsset", () => {
     });
   });
 
-  describe("MERCHANT_REJECTED only legal from CLASSIFIED", () => {
+  describe("MERCHANT_REJECTED is legal from CLASSIFIED and BINDING_TO_SHOPIFY", () => {
     it.each([
       "PENDING_UPLOAD",
       "UPLOADED",
       "BG_REMOVED",
       "CLASSIFYING",
-      "BINDING_TO_SHOPIFY",
     ] as const)("%s → REJECTED is illegal", (from) => {
       expect(canTransitionAsset(from, "REJECTED")).toBe(false);
     });
 
     it("CLASSIFIED → REJECTED is legal", () => {
       expect(canTransitionAsset("CLASSIFIED", "REJECTED")).toBe(true);
+    });
+
+    // Issue #18 — supports rejecting an asset that #17 left parked at
+    // BINDING_TO_SHOPIFY when its Binding routed to PENDING_REVIEW.
+    it("BINDING_TO_SHOPIFY → REJECTED is legal (issue #18)", () => {
+      expect(canTransitionAsset("BINDING_TO_SHOPIFY", "REJECTED")).toBe(true);
     });
   });
 });

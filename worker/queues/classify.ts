@@ -178,14 +178,22 @@ export async function classifyProcessor(
     // binding is forced to PENDING_REVIEW with reviewReason
     // LOW_MATTING_CONFIDENCE even when the VLM matched confidently — a poor
     // cutout shouldn't auto-bind however sure the VLM is. LOW_MATTING_CONFIDENCE
-    // takes precedence over a plain low-VLM-confidence review (#18 surfaces
-    // whichever reason is set).
+    // takes precedence over LOW_CHIP_CONFIDENCE so the merchant knows to look
+    // at the matted output rather than at the proposed chips.
+    //
+    // Issue #18: a plain low-VLM-confidence review now carries
+    // reviewReason = LOW_CHIP_CONFIDENCE so the Review Queue can surface
+    // which path landed the binding here ("look at the chips" vs "look at
+    // the cutout"). AUTO_BOUND bindings still leave the reason null.
     const lowMatting = job.data.lowMattingConfidence === true;
+    const lowChipConfidence = vlmResult.confidence < VLM_AUTO_BIND_CONFIDENCE;
     const reviewState =
-      lowMatting || vlmResult.confidence < VLM_AUTO_BIND_CONFIDENCE
-        ? "PENDING_REVIEW"
-        : "AUTO_BOUND";
-    const reviewReason = lowMatting ? "LOW_MATTING_CONFIDENCE" : null;
+      lowMatting || lowChipConfidence ? "PENDING_REVIEW" : "AUTO_BOUND";
+    const reviewReason = lowMatting
+      ? "LOW_MATTING_CONFIDENCE"
+      : lowChipConfidence
+        ? "LOW_CHIP_CONFIDENCE"
+        : null;
 
     // Create Binding row and transition asset in one transaction.
     await prisma.$transaction(async (tx) => {

@@ -269,12 +269,21 @@ enum BindingReviewState {
   REJECTED
 }
 
-// Distinguishes *why* a binding is in review. Today only the matting-quality
-// reason exists (issue #15); a plain low-VLM-confidence review leaves this
-// null. #18 owns surfacing the reason in the Review Queue and may append
-// further values (additive per docs/migration-discipline.md).
+// Distinguishes *why* a binding is in review.
+//   LOW_MATTING_CONFIDENCE — bg-removal flagged a poor matte (issue #15).
+//     Takes precedence over LOW_CHIP_CONFIDENCE when both would apply.
+//   LOW_CHIP_CONFIDENCE — VLM returned a proposed binding below
+//     VLM_AUTO_BIND_CONFIDENCE. Set by classify.ts when the matting was fine
+//     but the merchant should look at the proposed Product / Color / Role.
+//     Added in issue #18 so the Review Queue can tell merchants whether to
+//     look at the matted output or the proposed chips.
+// AUTO_BOUND bindings leave this null. Persistent bind-shopify failures (#17)
+// also leave this null and instead populate Binding.failureReason — the
+// Review Queue distinguishes that path by the (null confidence, non-null
+// failureReason) shape.
 enum BindingReviewReason {
   LOW_MATTING_CONFIDENCE
+  LOW_CHIP_CONFIDENCE
 }
 
 // ============================================================

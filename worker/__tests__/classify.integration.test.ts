@@ -238,7 +238,9 @@ describe("classify live VLM — low confidence → PENDING_REVIEW", () => {
       await runClassify(s, {}, (st) => st === "CLASSIFIED" || st === "FAILED");
       const binding = await prisma.binding.findUniqueOrThrow({ where: { assetId: s.assetId } });
       expect(binding.reviewState).toBe("PENDING_REVIEW");
-      expect(binding.reviewReason).toBeNull();
+      // Issue #18 scope addition: plain low-VLM-confidence carries
+      // LOW_CHIP_CONFIDENCE (was null pre-#18).
+      expect(binding.reviewReason).toBe("LOW_CHIP_CONFIDENCE");
 
       const bindQueue = new Queue("bind-shopify", { connection: buildRedisConnection(TEST_REDIS_URL) });
       const bindJob = await bindQueue.getJob(`${s.assetId}--bind`);
