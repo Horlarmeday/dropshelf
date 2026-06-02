@@ -49,4 +49,25 @@ the real files are `autoBackfill.integration.test.ts` / `resolveForVLM.integrati
 - [ ] integration + unit suites green, typecheck, lint, greps.
 
 ## Review
-(to fill in)
+
+### Implemented
+- Storage module `app/lib/color-references/` (dominantColor, backfill, resolveForVLM, crud, hex, index).
+- Auto-backfill wired into `accept.tsx` (ACCEPTED + CORRECTED; photo sampler source; snapshot variant→color map; skip-when-unsure + skip-when-no-processed-image guards).
+- VLM consumer: widened `VlmInput.colorReferences` (hex?), classify calls `resolveForVLM`, live adapter renders hex as prompt hint, mock records refs.
+- JIT modal `ColorRefCaptureModal.tsx`, persist route, `listMissingColorRefs`, upload-step trigger, en.json strings.
+
+### Verification (numbers)
+- Unit: 421 passed (incl. dominantColor 5, hex 6, listMissingColorRefs 4, mock recording 2).
+- Integration (issue-19 files): autoBackfill 4, resolveForVLM 10, accept 12, color-references route 7, classify 9 — all green.
+- typecheck clean; lint adds zero errors (13 pre-existing no-console in prisma/ scripts, unchanged on main).
+- 1 pre-existing integration failure (`queues.integration.test.ts` log-capture) reproduces identically on main — not a regression.
+
+### Decisions
+- Sampler guard: skip backfill unless `r2KeyProcessed` exists + sampler returns a confident color (≥25% coverage).
+- Hex→VLM: textual prompt hint, not a synthesized PNG.
+- CORRECTED label via `Drop.variantSnapshot` (payload.colorLabel wins if supplied).
+- Modal trigger on upload step (loader flag), not scope step (avoids redirect-unmount race).
+- `MERCHANT_SWATCH_UPLOAD` out of scope (later Settings slice).
+
+### Verification gap (HITL)
+JIT modal open-on-confirm, eyedropper canvas pixel-click, and badge count-drop require a running embedded app + browser; documented in the PR for a human to click.
