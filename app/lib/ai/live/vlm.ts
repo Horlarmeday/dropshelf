@@ -129,12 +129,30 @@ export function buildPrompt(input: VlmInput): string {
     )
     .join("\n");
 
-  const refs =
-    input.colorReferences && input.colorReferences.length > 0
-      ? `\nGround-truth color swatches are attached as additional images, labelled: ${input.colorReferences
+  // Ground-truth references reach the prompt two ways (ADR 0002, issue #19):
+  //   - imageR2Key refs are attached as additional grounding images (named so
+  //     the model can line each swatch up with its color label);
+  //   - hex-only refs (the common JIT-capture path) have no image, so we pass
+  //     the hex as a textual ground-truth hint instead of dropping it.
+  const allRefs = input.colorReferences ?? [];
+  const imageRefs = allRefs.filter((c) => c.imageR2Key);
+  const hexRefs = allRefs.filter((c) => !c.imageR2Key && c.hex);
+
+  const imageRefLine =
+    imageRefs.length > 0
+      ? `\nGround-truth color swatches are attached as additional images, labelled: ${imageRefs
           .map((c) => `"${c.colorLabel}"`)
           .join(", ")}. Use them to disambiguate close colors.`
       : "";
+
+  const hexRefLine =
+    hexRefs.length > 0
+      ? `\nGround-truth hex values for these colors: ${hexRefs
+          .map((c) => `"${c.colorLabel}" ≈ ${c.hex}`)
+          .join(", ")}. Treat them as the authoritative color for that label.`
+      : "";
+
+  const refs = `${imageRefLine}${hexRefLine}`;
 
   return [
     "You are matching a product photo to one of a fixed list of catalog variants.",
@@ -219,8 +237,12 @@ export class LiveVlmAdapter implements VlmAdapter {
     const log = deps.log ?? (() => {});
     const prompt = buildPrompt(input);
 
+    // Only references with an actual swatch image become grounding images;
+    // hex-only references ride the prompt text (see buildPrompt).
     const colorRefUrls = await Promise.all(
-      (input.colorReferences ?? []).map((c) => deps.signGet(c.imageR2Key, { ttlSeconds: 3600 })),
+      (input.colorReferences ?? [])
+        .filter((c): c is typeof c & { imageR2Key: string } => Boolean(c.imageR2Key))
+        .map((c) => deps.signGet(c.imageR2Key, { ttlSeconds: 3600 })),
     );
 
     // Primary: Gemini (RPM-limited).

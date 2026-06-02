@@ -12,6 +12,25 @@ interface VlmResponseOverride {
 
 const overrides = new Map<string, VlmResponseOverride>();
 
+// Recording hook (issue #19): the mock captures the VlmInput of every call so a
+// test can assert the classify payload actually carried the color references
+// (the deterministic half of "classify payload includes the Product's
+// references"). Last-call wins for the common single-call assertion; the full
+// list is available for multi-call cases.
+const recordedInputs: VlmInput[] = [];
+
+export function __getRecordedVlmInputs(): readonly VlmInput[] {
+  return recordedInputs;
+}
+
+export function __getLastVlmInput(): VlmInput | undefined {
+  return recordedInputs[recordedInputs.length - 1];
+}
+
+export function __resetVlmRecordings(): void {
+  recordedInputs.length = 0;
+}
+
 export function __setVlmResponseFor(
   assetId: string,
   response: VlmResponseOverride,
@@ -25,6 +44,7 @@ export function __resetVlmOverrides(): void {
 
 export class MockVlmAdapter implements VlmAdapter {
   async classifyVariant(input: VlmInput) {
+    recordedInputs.push(input);
     if (!input.imageUrl || typeof input.imageUrl !== "string") {
       throw new Error("MockVlmAdapter: imageUrl must be a non-empty string");
     }

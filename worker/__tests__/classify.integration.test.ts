@@ -43,7 +43,7 @@ interface Seeded {
   variantB: string;
 }
 
-async function seed(opts: { withColorRef?: boolean } = {}): Promise<Seeded> {
+async function seed(opts: { withColorRef?: boolean; withHexRef?: boolean } = {}): Promise<Seeded> {
   const shop = await makeShop(prisma, {
     subscriptionStatus: "ACTIVE",
     planTier: "STARTER",
@@ -66,6 +66,16 @@ async function seed(opts: { withColorRef?: boolean } = {}): Promise<Seeded> {
     await makeColorReference(prisma, shop.id, productShopifyId, "White", {
       swatchR2Key: `shops/${shop.id}/refs/white-swatch.png`,
       source: "MERCHANT_SWATCH_UPLOAD",
+    });
+  }
+
+  if (opts.withHexRef) {
+    // Hex-only reference (no swatchR2Key) — the dominant JIT-capture path. The
+    // pre-#19 inline filter dropped these before the VLM; resolveForVLM keeps
+    // them, and the live adapter renders the hex into the prompt.
+    await makeColorReference(prisma, shop.id, productShopifyId, "White", {
+      hex: "#F5F0E1",
+      source: "MERCHANT_HEX",
     });
   }
 
@@ -301,6 +311,23 @@ describe("classify live VLM — color reference grounding", () => {
       const last = captured.geminiCalls[captured.geminiCalls.length - 1];
       expect(last.colorRefUrls.length).toBeGreaterThanOrEqual(1);
       expect(last.colorRefUrls[0]).toContain("white-swatch.png");
+    } finally {
+      await cleanup(s);
+    }
+  });
+
+  it("hex-only reference reaches the VLM via the prompt (not dropped by the image filter)", async () => {
+    const s = await seed({ withHexRef: true });
+    const { deps, captured } = makeDeps({ gemini: geminiOk(s.variantB, 0.9) });
+    __setLiveVlmDeps(deps);
+    try {
+      await runClassify(s, {}, (st) => st === "CLASSIFIED" || st === "BINDING_TO_SHOPIFY" || st === "BOUND");
+      expect(captured.geminiCalls.length).toBeGreaterThanOrEqual(1);
+      const last = captured.geminiCalls[captured.geminiCalls.length - 1];
+      // No swatch image (hex-only), but the hex rides the prompt as ground truth.
+      expect(last.colorRefUrls).toHaveLength(0);
+      expect(last.prompt).toContain("#F5F0E1");
+      expect(last.prompt).toContain("White");
     } finally {
       await cleanup(s);
     }
