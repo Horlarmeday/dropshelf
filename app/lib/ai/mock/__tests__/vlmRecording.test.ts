@@ -7,8 +7,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { MockVlmAdapter } from "../vlm";
-import { __getLastVlmInput, __resetVlmRecordings } from "../vlm";
+import { MockVlmAdapter, __getLastVlmInput, __resetVlmRecordings } from "../vlm";
 
 describe("MockVlmAdapter recording", () => {
   afterEach(() => {

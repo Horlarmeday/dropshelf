@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeMissingColorRefCount,
   computeVariantCountByProduct,
+  listMissingColorRefs,
   type ColorReferenceRow,
   type VariantSnapshotRow,
 } from "../dropScopeList.helpers";
@@ -100,6 +101,56 @@ describe("dropScopeList helpers", () => {
       const counts = computeMissingColorRefCount(snapshot, refs);
       expect(counts.get(PRODUCT_1) ?? 0).toBe(0);
       expect(counts.get(PRODUCT_2)).toBe(1);
+    });
+  });
+
+  describe("listMissingColorRefs", () => {
+    it("returns one entry per distinct missing (product, color) with labels", () => {
+      const refs: ColorReferenceRow[] = [
+        { productShopifyId: PRODUCT_1, colorLabel: "Red" },
+      ];
+      const missing = listMissingColorRefs(SNAPSHOT, refs);
+      expect(missing).toEqual([
+        { productShopifyId: PRODUCT_1, productTitle: "Tee", colorLabel: "Blue" },
+        { productShopifyId: PRODUCT_2, productTitle: "Mug", colorLabel: "White" },
+      ]);
+    });
+
+    it("dedupes a color repeated across variants to a single entry", () => {
+      const dupeSnapshot: VariantSnapshotRow[] = Array.from({ length: 5 }, (_, i) => ({
+        productId: PRODUCT_1,
+        variantId: `v${i}`,
+        productTitle: "Tee",
+        color: "Red",
+        size: `S${i}`,
+        position: i + 1,
+      }));
+      const missing = listMissingColorRefs(dupeSnapshot, []);
+      expect(missing).toEqual([
+        { productShopifyId: PRODUCT_1, productTitle: "Tee", colorLabel: "Red" },
+      ]);
+    });
+
+    it("ignores null-color variants and fully-covered colors", () => {
+      const refs: ColorReferenceRow[] = [
+        { productShopifyId: PRODUCT_1, colorLabel: "Red" },
+        { productShopifyId: PRODUCT_1, colorLabel: "Blue" },
+        { productShopifyId: PRODUCT_2, colorLabel: "White" },
+      ];
+      expect(listMissingColorRefs(SNAPSHOT, refs)).toEqual([]);
+    });
+
+    it("scopes coverage per product — Red on A does not cover Red on B", () => {
+      const snapshot: VariantSnapshotRow[] = [
+        { productId: PRODUCT_1, variantId: "v1", productTitle: "A", color: "Red", size: null, position: 1 },
+        { productId: PRODUCT_2, variantId: "v2", productTitle: "B", color: "Red", size: null, position: 1 },
+      ];
+      const refs: ColorReferenceRow[] = [
+        { productShopifyId: PRODUCT_1, colorLabel: "Red" },
+      ];
+      expect(listMissingColorRefs(snapshot, refs)).toEqual([
+        { productShopifyId: PRODUCT_2, productTitle: "B", colorLabel: "Red" },
+      ]);
     });
   });
 });

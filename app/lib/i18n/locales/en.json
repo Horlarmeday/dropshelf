@@ -82,6 +82,28 @@
         "cancelWaitButton": "Cancel"
       }
     },
+    "colorRefs": {
+      "title": "Set color references",
+      "intro_one": "{{count}} color in this Drop has no reference. A reference tells the matcher the exact color behind each label so it binds the right variant. Optional — skip any you don't have.",
+      "intro_other": "{{count}} colors in this Drop have no reference. A reference tells the matcher the exact color behind each label so it binds the right variant. Optional — skip any you don't have.",
+      "colorLabel": "Color",
+      "hexLabel": "Hex",
+      "hexPlaceholder": "#9CAF88",
+      "hexInvalid": "Enter a hex like #9CAF88 or #ABC.",
+      "save": "Save",
+      "saved": "Saved",
+      "saveFailed": "Couldn't save the reference. Retry.",
+      "skip": "Skip",
+      "skipAll": "Skip all",
+      "done": "Done",
+      "eyedrop": "Eyedrop from a photo",
+      "eyedropTitle": "Pick a color from a past photo",
+      "eyedropIntro": "Click anywhere on a photo to capture that pixel's color.",
+      "eyedropEmpty": "No bound photos yet to sample from. Paste a hex instead.",
+      "eyedropCancel": "Cancel",
+      "eyedropUse": "Use this color",
+      "capturedSwatch": "Captured color"
+    },
     "processing": {
       "title": "Processing your Drop",
       "photosCount": "{{done}} of {{total}} photos",
