@@ -8,8 +8,10 @@
 //   3. Enqueues bind-shopify with jobId `${assetId}--bind-shopify` so a
 //      retry from the merchant collapses into a single job (matches the
 //      worker's idempotent re-run convention; see bg-removal.ts:371).
-//   4. Optionally backfills a ColorReference row per ADR 0002 — wired but
-//      currently a no-op (no swatch payload yet; lit up by a follow-up).
+//   4. Auto-backfills a ColorReference row per ADR 0002 — issue #19 lit this
+//      up: when no reference exists for (shop, finalProduct, color), it
+//      samples the processed cutout's dominant color and persists an
+//      AUTO_FROM_CONFIRMED_BINDING row. Fires for ACCEPTED and CORRECTED.
 //
 // Returns 200 { binding: {...} } on success, 409 if the binding isn't
 // PENDING_REVIEW, 404 if it doesn't belong to the authenticated shop, 400 if
@@ -21,17 +23,55 @@ import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import { requireActiveSubscription } from "../lib/auth/requireActiveSubscription";
 import { enqueueBindShopify } from "../lib/queues";
+import { backfillColorReference, sampleDominantColor } from "../lib/color-references";
+import { readObject } from "../lib/r2/storage";
+import { logger } from "../lib/logger";
 import type { BindingRole } from "@prisma/client";
 
 interface AcceptPayload {
   readonly productShopifyId?: string;
   readonly variantShopifyId?: string;
   readonly role?: BindingRole;
-  // Reserved for a future slice that synthesizes a swatch from the photo
-  // (ADR 0002 auto-backfill). Today nothing supplies this; the hook lives
-  // below but no row materializes.
+  // The color label for the auto-backfill (ADR 0002). When the client knows
+  // the corrected color it passes it directly (simplest path); otherwise the
+  // endpoint maps finalVariantShopifyId → color via the Drop's variantSnapshot,
+  // falling back to the binding's proposedColor.
   readonly colorLabel?: string;
+  // Optional caller-supplied swatch hex. Still honored if present (a future
+  // caller could pass one), but the live source is the photo sampler below.
   readonly swatchHex?: string;
+}
+
+// A row of the Drop.variantSnapshot JSON (subset we read for the CORRECTED
+// color mapping). The snapshot is captured at scope-lock (#11).
+interface SnapshotRow {
+  readonly variantId: string;
+  readonly color: string | null;
+}
+
+// Resolve the color label to seed a ColorReference for. Precedence:
+//   1. explicit payload.colorLabel (the client already knows the corrected
+//      color),
+//   2. the snapshot color for finalVariantShopifyId (handles a CORRECTED
+//      binding where color is variant-encoded — no finalColor column per #18),
+//   3. the binding's proposedColor (ACCEPTED with no edits).
+function resolveColorLabel(args: {
+  payloadColorLabel?: string;
+  finalVariantShopifyId: string | null;
+  variantSnapshot: unknown;
+  proposedColor: string | null;
+}): string | null {
+  if (args.payloadColorLabel && args.payloadColorLabel.length > 0) {
+    return args.payloadColorLabel;
+  }
+  if (args.finalVariantShopifyId && Array.isArray(args.variantSnapshot)) {
+    const rows = args.variantSnapshot as SnapshotRow[];
+    const match = rows.find((r) => r.variantId === args.finalVariantShopifyId);
+    if (match && match.color) {
+      return match.color;
+    }
+  }
+  return args.proposedColor ?? null;
 }
 
 function json(status: number, body: unknown): Response {
@@ -87,7 +127,7 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<R
       proposedVariantShopifyId: true,
       proposedRole: true,
       proposedColor: true,
-      drop: { select: { id: true, shopId: true } },
+      drop: { select: { id: true, shopId: true, variantSnapshot: true } },
       asset: { select: { id: true, r2KeyProcessed: true, r2KeyRaw: true } },
     },
   });
@@ -122,6 +162,58 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<R
 
   const nextReviewState = diffed ? "CORRECTED" : "ACCEPTED";
 
+  // Auto-backfill swatch source (ADR 0002, issue #19). Resolve the color label,
+  // then — only if no reference exists for this (shop, product, color) yet —
+  // sample the processed cutout's dominant color. The sampler runs OUTSIDE the
+  // transaction (it does R2 + sharp I/O) and is best-effort: any failure (no
+  // processed image, unreadable bytes, no confident dominant color, or an
+  // explicit payload hex) just means no auto row — a missing reference never
+  // blocks the accept (ADR 0002: references are optional). A wrong swatch is
+  // worse than none, so sampleDominantColor returns null on low confidence and
+  // we skip rather than persist a guess.
+  const colorLabel = resolveColorLabel({
+    payloadColorLabel: payload.colorLabel,
+    finalVariantShopifyId,
+    variantSnapshot: binding.drop.variantSnapshot,
+    proposedColor: binding.proposedColor,
+  });
+
+  let backfillHex: string | null = null;
+  if (finalProductShopifyId && colorLabel) {
+    const existing = await prisma.colorReference.findUnique({
+      where: {
+        shopId_productShopifyId_colorLabel: {
+          shopId: shop.id,
+          productShopifyId: finalProductShopifyId,
+          colorLabel,
+        },
+      },
+      select: { id: true },
+    });
+    if (!existing) {
+      if (
+        typeof payload.swatchHex === "string" &&
+        payload.swatchHex.length > 0
+      ) {
+        // A caller-supplied hex wins as the cheapest source.
+        backfillHex = payload.swatchHex;
+      } else if (binding.asset.r2KeyProcessed) {
+        // Sample only the background-removed cutout — a raw photo would fold
+        // the backdrop into the swatch and poison the reference.
+        try {
+          const bytes = await readObject(binding.asset.r2KeyProcessed);
+          const sampled = await sampleDominantColor(bytes);
+          backfillHex = sampled?.hex ?? null;
+        } catch (err) {
+          logger.warn(
+            { err, assetId: binding.asset.id, bindingId: binding.id },
+            "color-ref auto-backfill: dominant-color sampling failed; skipping",
+          );
+        }
+      }
+    }
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.binding.update({
       where: { id: binding.id },
@@ -134,35 +226,16 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<R
       },
     });
 
-    // Auto-backfill hook (ADR 0002 — "A confirmed binding may auto-populate
-    // the reference for that color/Product if none exists"). This slice has
-    // no swatch source — the proposed binding doesn't carry one — so the
-    // upsert only runs when a future caller provides swatchHex. Comment kept
-    // so the next surface (swatch-from-photo) can flip the trigger without
-    // re-deriving the contract.
-    const colorLabel = payload.colorLabel ?? binding.proposedColor;
-    if (
-      finalProductShopifyId &&
-      colorLabel &&
-      typeof payload.swatchHex === "string" &&
-      payload.swatchHex.length > 0
-    ) {
-      await tx.colorReference.upsert({
-        where: {
-          shopId_productShopifyId_colorLabel: {
-            shopId: shop.id,
-            productShopifyId: finalProductShopifyId,
-            colorLabel,
-          },
-        },
-        create: {
-          shopId: shop.id,
-          productShopifyId: finalProductShopifyId,
-          colorLabel,
-          hex: payload.swatchHex,
-          source: "AUTO_FROM_CONFIRMED_BINDING",
-        },
-        update: {},
+    // create-if-absent (ADR 0002). The upsert's update:{} preserves any row
+    // that materialized between the pre-check and here (idempotent on the
+    // unique key; never overwrites a merchant reference).
+    if (finalProductShopifyId && colorLabel && backfillHex) {
+      await backfillColorReference({
+        tx,
+        shopId: shop.id,
+        productShopifyId: finalProductShopifyId,
+        colorLabel,
+        hex: backfillHex,
       });
     }
   });

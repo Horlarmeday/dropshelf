@@ -38,6 +38,16 @@ import {
   SaveAndExitModal,
   SAVE_AND_EXIT_MODAL_ID,
 } from "../components/SaveAndExitModal";
+import {
+  ColorRefCaptureModal,
+  COLOR_REF_MODAL_ID,
+  type PastPhoto,
+} from "../components/ColorRefCaptureModal";
+import {
+  listMissingColorRefs,
+  type MissingColorRef,
+  type VariantSnapshotRow,
+} from "../components/dropScopeList.helpers";
 import { rejectReasonMessage } from "../lib/rate-limit/messages";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -91,6 +101,57 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const repo = new PrismaCreditTransactionRepository(db);
   const currentBalance = await computeBalance(repo, shop.id);
 
+  // JIT color-reference capture (#19, ADR 0002). Compute which in-scope colors
+  // still lack a ColorReference from the locked variant snapshot minus the
+  // existing references. Mounted here (not on the scope step) so it shows AFTER
+  // scope is locked — non-blocking, no redirect-unmount race.
+  // Prisma types variantSnapshot as JsonValue; narrow to unknown before the
+  // structural cast (avoids `as unknown as X` while staying type-safe — the
+  // Array.isArray guard makes the cast sound).
+  const rawSnapshot: unknown = drop.variantSnapshot;
+  const snapshot: VariantSnapshotRow[] = Array.isArray(rawSnapshot)
+    ? (rawSnapshot as VariantSnapshotRow[])
+    : [];
+  const existingRefs =
+    drop.scopedProductIds.length === 0
+      ? []
+      : await db.colorReference.findMany({
+          where: {
+            shopId: shop.id,
+            productShopifyId: { in: drop.scopedProductIds },
+          },
+          select: { productShopifyId: true, colorLabel: true },
+        });
+  const missingColorRefs: MissingColorRef[] = listMissingColorRefs(
+    snapshot,
+    existingRefs,
+  );
+
+  // Recent bound photos for the eyedropper picker — their processed cutouts,
+  // signed for the browser canvas. Cross-Drop (the merchant may eyedrop a color
+  // from any past shoot), capped to a handful so the modal stays light.
+  const pastPhotos: PastPhoto[] =
+    missingColorRefs.length === 0
+      ? []
+      : await (async () => {
+          const bound = await db.asset.findMany({
+            where: {
+              drop: { shopId: shop.id },
+              pipelineStatus: "BOUND",
+              r2KeyProcessed: { not: null },
+            },
+            orderBy: { updatedAt: "desc" },
+            take: 6,
+            select: { id: true, r2KeyProcessed: true },
+          });
+          return Promise.all(
+            bound.map(async (a) => ({
+              assetId: a.id,
+              url: await signGet(a.r2KeyProcessed as string, { ttlSeconds: 600 }),
+            })),
+          );
+        })();
+
   // Presign a short-lived GET URL for every already-UPLOADED asset so the
   // grid can show a real preview for photos uploaded on a prior visit. Other
   // statuses (PENDING_UPLOAD, FAILED, …) get no preview URL.
@@ -120,6 +181,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     drop: { id: drop.id, state: drop.state },
     assets: assetsWithPreview,
     currentBalance,
+    missingColorRefs,
+    pastPhotos,
   };
 };
 
@@ -135,6 +198,8 @@ export default function DropUploadPage() {
       previewUrl: string | null;
     }>;
     currentBalance: number;
+    missingColorRefs: MissingColorRef[];
+    pastPhotos: PastPhoto[];
   };
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -244,6 +309,19 @@ export default function DropUploadPage() {
   // navigation here; onAfterHide drains the ref after the WC fully closes
   // (which also lets App Bridge un-dim the admin chrome).
   const shopify = useAppBridge();
+
+  // JIT color-reference capture (#19). The modal auto-opens once on mount when
+  // scope is locked with in-scope colors that lack a reference — optional and
+  // non-blocking: closing/skipping leaves scope locked and the merchant
+  // uploading. The modal manages its own per-row capture/skip state internally.
+  const colorRefAutoOpened = useRef(false);
+  useEffect(() => {
+    if (colorRefAutoOpened.current) return;
+    if (data.missingColorRefs.length === 0) return;
+    colorRefAutoOpened.current = true;
+    shopify.modal.show(COLOR_REF_MODAL_ID);
+  }, [data.missingColorRefs.length, shopify]);
+
   const [saveExitWaiting, setSaveExitWaiting] = useState(false);
   const pendingSnapshotRef = useRef<{
     assetIds: string[];
@@ -412,6 +490,14 @@ export default function DropUploadPage() {
         onHide={handleSaveExitHide}
         onAfterHide={handleSaveExitAfterHide}
       />
+
+      {data.missingColorRefs.length > 0 && (
+        <ColorRefCaptureModal
+          dropId={data.drop.id}
+          missing={data.missingColorRefs}
+          pastPhotos={data.pastPhotos}
+        />
+      )}
 
       <s-section>
         <s-stack direction="block" gap="large">

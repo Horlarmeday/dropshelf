@@ -39,10 +39,16 @@ export interface VlmInput {
     size?: string;
     position?: number;
   }>;
+  // Ground-truth color references (ADR 0002). Each carries a hex, a swatch
+  // image key, or both — issue #19 widened this so a hex-only reference (the
+  // dominant JIT-capture path) reaches the VLM instead of being silently
+  // dropped by an image-only filter. The live adapter renders a hex as a
+  // textual prompt hint and an imageR2Key as an attached grounding image.
   colorReferences?: Array<{
     productShopifyId: string;
     colorLabel: string;
-    imageR2Key: string;
+    hex?: string;
+    imageR2Key?: string;
   }>;
 }
 

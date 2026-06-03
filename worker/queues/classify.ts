@@ -6,6 +6,7 @@ import { transitionAsset } from "../../app/lib/drop-state/index";
 import type { AssetPipelineStatus } from "../../app/lib/drop-state/index";
 import { signGet } from "../../app/lib/r2/storage";
 import { getVlmAdapter } from "../../app/lib/ai/index";
+import { resolveForVLM } from "../../app/lib/color-references";
 import { VLM_AUTO_BIND_CONFIDENCE } from "../../app/lib/ai/thresholds";
 import { enqueueBindShopify } from "../queues/index";
 import type { ClassifyJobData } from "../queues/index";
@@ -112,22 +113,15 @@ export async function classifyProcessor(
       position: v.position,
     }));
 
-    // Load color references for the scoped products.
-    const colorRefs = await prisma.colorReference.findMany({
-      where: {
-        shopId,
-        productShopifyId: { in: asset.drop.scopedProductIds },
-      },
-      select: { productShopifyId: true, colorLabel: true, swatchR2Key: true },
-    });
-
-    const colorReferences = colorRefs
-      .filter((cr) => cr.swatchR2Key)
-      .map((cr) => ({
-        productShopifyId: cr.productShopifyId,
-        colorLabel: cr.colorLabel,
-        imageR2Key: cr.swatchR2Key as string,
-      }));
+    // Load the active color references for the scoped products via the single
+    // selection rule (resolveForVLM): merchant > auto, newer > older. Unlike
+    // the old inline filter, this keeps hex-only references (ADR 0002 moat —
+    // a pasted hex is the cheapest, most common ground-truth input).
+    const colorReferences = await resolveForVLM(
+      prisma,
+      shopId,
+      asset.drop.scopedProductIds,
+    );
 
     const vlmAdapter = await getVlmAdapter();
     let vlmResult;

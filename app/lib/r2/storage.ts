@@ -172,6 +172,26 @@ export async function copyObject(srcKey: string, destKey: string): Promise<void>
   );
 }
 
+// Read an object's bytes into the worker/host process (issue #19).
+//
+// A second, narrowly-scoped exception to the "bytes never flow through this
+// host process" rule (see putObject's note). The color-reference auto-backfill
+// (ADR 0002) must sample the dominant color of a confirmed photo's *processed*
+// (background-removed) cutout to synthesize a swatch — that needs the raw bytes
+// locally so `sharp` can decode them. Scoped to that read; not a general byte
+// conduit. The browser upload and AI/Shopify pulls still use presigned URLs.
+export async function readObject(r2Key: string): Promise<Buffer> {
+  const { client, bucket } = getClient();
+  const result = await client.send(
+    new GetObjectCommand({ Bucket: bucket, Key: r2Key }),
+  );
+  if (!result.Body) {
+    throw new Error(`readObject: empty body for key ${r2Key}`);
+  }
+  const bytes = await result.Body.transformToByteArray();
+  return Buffer.from(bytes);
+}
+
 export async function signGet(
   r2Key: string,
   opts: { ttlSeconds?: number } = {},

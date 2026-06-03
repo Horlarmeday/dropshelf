@@ -11,8 +11,9 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
+import sharp from "sharp";
 
-import { makeAsset, makeBinding, makeDrop, makeShop } from "../../lib/test/factories";
+import { makeAsset, makeBinding, makeColorReference, makeDrop, makeShop } from "../../lib/test/factories";
 
 // Mock the Shopify authenticator BEFORE importing the route. Each test calls
 // `authenticateAdmin.mockResolvedValueOnce(...)` to inject the session shape.
@@ -22,6 +23,36 @@ vi.mock("../../shopify.server", () => ({
     admin: (request: Request) => authenticateAdmin(request),
   },
 }));
+
+// Mock R2's readObject so the auto-backfill sampler (issue #19) reads a known
+// fixture cutout instead of hitting a real bucket (R2 is not part of the test
+// substrate). Each test sets the bytes via `setProcessedBytes`. The rest of the
+// storage module (signGet etc.) is left intact via importActual.
+const readObjectMock = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/r2/storage", async () => {
+  const actual = await vi.importActual<typeof import("../../lib/r2/storage")>(
+    "../../lib/r2/storage",
+  );
+  return { ...actual, readObject: readObjectMock };
+});
+
+// Build an opaque flat-color PNG whose dominant sampled color is `hex`.
+async function flatPng(hex: string): Promise<Buffer> {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) throw new Error(`bad hex ${hex}`);
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+  return sharp({
+    create: { width: 32, height: 32, channels: 4, background: { r, g, b, alpha: 1 } },
+  })
+    .png()
+    .toBuffer();
+}
+
+function setProcessedBytes(bytes: Buffer): void {
+  readObjectMock.mockResolvedValue(bytes);
+}
 
 const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ??
@@ -65,6 +96,7 @@ describe("POST /app/api/bindings/:bindingId/accept (issue #18)", () => {
       'TRUNCATE TABLE "Binding", "Asset", "Drop", "CreditTransaction", "AuditLog", "ColorReference", "Shop" RESTART IDENTITY CASCADE',
     );
     authenticateAdmin.mockReset();
+    readObjectMock.mockReset();
 
     // Drain the bind-shopify queue so a leftover job from a prior spec doesn't
     // satisfy this spec's "exactly one job" assertion.
@@ -241,12 +273,99 @@ describe("POST /app/api/bindings/:bindingId/accept (issue #18)", () => {
     expect(await countBindShopifyJobsForAsset(asset.id)).toBe(1);
   });
 
-  it("auto-backfill hook: no swatch payload this slice → no ColorReference created (documented)", async () => {
-    // ADR 0002 says a confirmed binding *may* auto-populate the reference.
-    // This slice doesn't synthesize a swatch from the photo, so the upsert
-    // path is intentionally dead. Assert no row materializes. When a future
-    // issue lights up the swatch source, flip this to assert the row exists.
+  it("auto-backfill (#19): ACCEPTED for an unreferenced color → one AUTO_FROM_CONFIRMED_BINDING row", async () => {
+    // ADR 0002: a confirmed binding auto-populates the reference if none
+    // exists. The sampler reads the processed cutout (mocked here) and
+    // persists its dominant color for (shop, P1, "Sage").
     const { shop, binding } = await seedReviewableBinding();
+    setProcessedBytes(await flatPng("#9caf88"));
+    authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
+
+    const res = await invokeAction(postJson(binding.id, {}), binding.id);
+    expect(res.status).toBe(200);
+
+    const refs = await prisma.colorReference.findMany({ where: { shopId: shop.id } });
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({
+      productShopifyId: "gid://shopify/Product/P1",
+      colorLabel: "Sage",
+      source: "AUTO_FROM_CONFIRMED_BINDING",
+    });
+    expect(refs[0].hex).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  it("auto-backfill (#19): CORRECTED maps the corrected variant → snapshot color", async () => {
+    // Color is variant-encoded (#18): a Color edit arrives as a different
+    // finalVariantShopifyId. The endpoint maps V2 → "Cream" via the Drop's
+    // variantSnapshot and backfills for (P1, Cream).
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+    const drop = await makeDrop(prisma, shop.id, {
+      state: "PROCESSING",
+      scopedProductIds: ["gid://shopify/Product/P1"],
+      variantSnapshot: [
+        { productId: "gid://shopify/Product/P1", variantId: "gid://shopify/ProductVariant/V1", productTitle: "Tee", color: "Sage", size: "M", position: 1 },
+        { productId: "gid://shopify/Product/P1", variantId: "gid://shopify/ProductVariant/V2", productTitle: "Tee", color: "Cream", size: "M", position: 2 },
+      ],
+    });
+    const asset = await makeAsset(prisma, drop.id, {
+      pipelineStatus: "CLASSIFIED",
+      r2KeyProcessed: `shops/${shop.id}/drops/${drop.id}/processed/a.png`,
+    });
+    const binding = await makeBinding(prisma, asset.id, {
+      reviewState: "PENDING_REVIEW",
+      proposedProductShopifyId: "gid://shopify/Product/P1",
+      proposedVariantShopifyId: "gid://shopify/ProductVariant/V1",
+      proposedRole: "HERO",
+      proposedColor: "Sage",
+      confidence: 0.55,
+    });
+
+    setProcessedBytes(await flatPng("#f5f0e1"));
+    authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
+
+    const res = await invokeAction(
+      postJson(binding.id, { variantShopifyId: "gid://shopify/ProductVariant/V2" }),
+      binding.id,
+    );
+    expect(res.status).toBe(200);
+
+    const refs = await prisma.colorReference.findMany({ where: { shopId: shop.id } });
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({
+      colorLabel: "Cream",
+      source: "AUTO_FROM_CONFIRMED_BINDING",
+    });
+  });
+
+  it("auto-backfill (#19): an existing merchant reference is NOT overwritten", async () => {
+    const { shop, binding } = await seedReviewableBinding();
+    await makeColorReference(prisma, shop.id, "gid://shopify/Product/P1", "Sage", {
+      source: "MERCHANT_HEX",
+      hex: "#123456",
+    });
+    setProcessedBytes(await flatPng("#9caf88"));
+    authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
+
+    const res = await invokeAction(postJson(binding.id, {}), binding.id);
+    expect(res.status).toBe(200);
+
+    const refs = await prisma.colorReference.findMany({ where: { shopId: shop.id } });
+    expect(refs).toHaveLength(1);
+    expect(refs[0].source).toBe("MERCHANT_HEX");
+    expect(refs[0].hex).toBe("#123456");
+    // The sampler must not even be read when a reference already exists.
+    expect(readObjectMock).not.toHaveBeenCalled();
+  });
+
+  it("auto-backfill (#19): sampler returns null (noisy cutout) → no row, clean provenance", async () => {
+    const { shop, binding } = await seedReviewableBinding();
+    // Fully transparent PNG → sampleDominantColor returns null.
+    const transparent = await sharp({
+      create: { width: 16, height: 16, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    })
+      .png()
+      .toBuffer();
+    setProcessedBytes(transparent);
     authenticateAdmin.mockResolvedValueOnce({ session: { shop: shop.shopifyDomain } });
 
     const res = await invokeAction(postJson(binding.id, {}), binding.id);
