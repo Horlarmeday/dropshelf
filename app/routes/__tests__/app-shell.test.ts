@@ -6,10 +6,12 @@
 // without asserting on layout. Layout/copy verification is the human
 // click-through gap surfaced in the PR.
 //
-// The auth boundary is `app/routes/app.tsx`. Child loaders (`app._index`,
-// `app.drops._index`, etc.) do not re-call `authenticate.admin` because RR7
-// invokes them without the document request's shop/host/id_token query
-// params, which would bounce every navigation to /auth/login.
+// The auth boundary is `app/routes/app.tsx`. The settings/help child loaders
+// return null and rely on the parent. The Drops home loader (`app._index` /
+// `app.drops._index`) re-calls `authenticate.admin` as of #20 — it needs the
+// shop to query the in-progress/recent Drop split (mirrors the wizard step
+// loaders, which also re-auth). Full coverage of that split lives in
+// app._index.integration.test.ts.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -38,6 +40,15 @@ vi.mock("../../db.server", () => ({
         subscriptionStatus: "ACTIVE",
       })),
     },
+    // The Drops home loader (#20) splits the shop's Drops and batches the
+    // needsReview / progress / photo enrichment. With no Drops every query
+    // returns empty → isEmpty: true.
+    drop: {
+      findMany: vi.fn(async () => []),
+      count: vi.fn(async () => 0),
+    },
+    binding: { groupBy: vi.fn(async () => []) },
+    asset: { groupBy: vi.fn(async () => []) },
   },
 }));
 
@@ -117,17 +128,20 @@ describe("top-nav route loaders", () => {
 
     expect(indexModule.loader).toBe(dropsModule.loader);
     expect(indexModule.default).toBe(dropsModule.default);
-
-    const result = await indexModule.loader();
-    expect(result).toBeNull();
-    expect(authenticateAdmin).not.toHaveBeenCalled();
   });
 
-  it("/app/drops loader resolves without calling authenticate.admin", async () => {
+  it("/app/drops loader authenticates and returns the home split (#20)", async () => {
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: "example.myshopify.com" },
+    });
     const { loader } = await import("../app.drops._index");
-    const result = await loader();
-    expect(result).toBeNull();
-    expect(authenticateAdmin).not.toHaveBeenCalled();
+    const result = await loader({
+      request: buildRequest("/app/drops"),
+      params: {},
+      context: {},
+    } as Parameters<typeof loader>[0]);
+    expect(authenticateAdmin).toHaveBeenCalled();
+    expect(result).toMatchObject({ isEmpty: true, inProgress: [], recent: [] });
   });
 
   it("/app/settings loader resolves without calling authenticate.admin", async () => {
