@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 
-import { makeAsset, makeDrop, makeShop } from "../../lib/test/factories";
+import { makeAsset, makeColorReference, makeDrop, makeShop } from "../../lib/test/factories";
 
 const authenticateAdmin = vi.hoisted(() => vi.fn());
 
@@ -180,5 +180,93 @@ describe("upload page loader /app/drops/new/upload (issue #12)", () => {
 
     const res = await loadPage(otherDrop.id);
     expect(res.status).toBe(404);
+  });
+
+  // ── JIT color-reference capture loader fields (issue #19) ──────────────────
+
+  it("computes missingColorRefs as snapshot colors minus existing references", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+    const P1 = "gid://shopify/Product/P1";
+    const drop = await makeDrop(prisma, shop.id, {
+      state: "SCOPED",
+      scopedProductIds: [P1],
+      variantSnapshot: [
+        { productId: P1, variantId: "v1", productTitle: "Tee", color: "Sage", size: "M", position: 1 },
+        { productId: P1, variantId: "v2", productTitle: "Tee", color: "Cream", size: "M", position: 2 },
+      ],
+    });
+    // Sage already has a reference; Cream does not.
+    await makeColorReference(prisma, shop.id, P1, "Sage", {
+      source: "MERCHANT_HEX",
+      hex: "#9caf88",
+    });
+
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: shop.shopifyDomain },
+    });
+
+    const res = await loadPage(drop.id);
+    const { missingColorRefs } = (await res.json()) as {
+      missingColorRefs: Array<{ productShopifyId: string; productTitle: string; colorLabel: string }>;
+    };
+    expect(missingColorRefs).toEqual([
+      { productShopifyId: P1, productTitle: "Tee", colorLabel: "Cream" },
+    ]);
+  });
+
+  it("returns no missing refs (and no past photos) when every in-scope color is referenced", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+    const P1 = "gid://shopify/Product/P1";
+    const drop = await makeDrop(prisma, shop.id, {
+      state: "SCOPED",
+      scopedProductIds: [P1],
+      variantSnapshot: [
+        { productId: P1, variantId: "v1", productTitle: "Tee", color: "Sage", size: "M", position: 1 },
+      ],
+    });
+    await makeColorReference(prisma, shop.id, P1, "Sage", { source: "MERCHANT_HEX", hex: "#9caf88" });
+
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: shop.shopifyDomain },
+    });
+
+    const res = await loadPage(drop.id);
+    const { missingColorRefs, pastPhotos } = (await res.json()) as {
+      missingColorRefs: unknown[];
+      pastPhotos: unknown[];
+    };
+    expect(missingColorRefs).toEqual([]);
+    // pastPhotos is only computed when there ARE missing refs (avoids needless
+    // signing work) — so it's empty here.
+    expect(pastPhotos).toEqual([]);
+  });
+
+  it("eyedropper pastPhotos: signs BOUND processed cutouts when colors are missing", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+    const P1 = "gid://shopify/Product/P1";
+    const drop = await makeDrop(prisma, shop.id, {
+      state: "SCOPED",
+      scopedProductIds: [P1],
+      variantSnapshot: [
+        { productId: P1, variantId: "v1", productTitle: "Tee", color: "Cream", size: "M", position: 1 },
+      ],
+    });
+    // A previously bound asset (any drop in the shop) the eyedropper can sample.
+    const boundDrop = await makeDrop(prisma, shop.id, { state: "COMPLETED" });
+    await makeAsset(prisma, boundDrop.id, {
+      pipelineStatus: "BOUND",
+      r2KeyProcessed: `shops/${shop.id}/drops/${boundDrop.id}/processed/bound.png`,
+    });
+
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: shop.shopifyDomain },
+    });
+
+    const res = await loadPage(drop.id);
+    const { pastPhotos } = (await res.json()) as {
+      pastPhotos: Array<{ assetId: string; url: string }>;
+    };
+    expect(pastPhotos).toHaveLength(1);
+    expect(pastPhotos[0].url).toContain("X-Amz-Signature");
   });
 });

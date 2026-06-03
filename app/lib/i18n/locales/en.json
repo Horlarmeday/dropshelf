@@ -86,7 +86,6 @@
       "title": "Set color references",
       "intro_one": "{{count}} color in this Drop has no reference. A reference tells the matcher the exact color behind each label so it binds the right variant. Optional — skip any you don't have.",
       "intro_other": "{{count}} colors in this Drop have no reference. A reference tells the matcher the exact color behind each label so it binds the right variant. Optional — skip any you don't have.",
-      "colorLabel": "Color",
       "hexLabel": "Hex",
       "hexPlaceholder": "#9CAF88",
       "hexInvalid": "Enter a hex like #9CAF88 or #ABC.",

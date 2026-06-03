@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import { ColorSwatch } from "./ColorSwatch";
 import { isValidHex, normalizeHex } from "../lib/color-references/hex";
@@ -53,6 +54,23 @@ interface RowState {
 
 function rowKey(m: MissingColorRef): string {
   return `${m.productShopifyId} ${m.colorLabel}`;
+}
+
+// The inline error for a hex field: a save failure takes precedence (the most
+// recent action), then a malformed non-empty entry (so the merchant sees why
+// Save is disabled). An empty field shows nothing.
+function hexFieldError(
+  t: TFunction,
+  rs: RowState | undefined,
+): string | undefined {
+  if (rs?.saveState === "error") {
+    return t("drops.colorRefs.saveFailed");
+  }
+  const hex = rs?.hex ?? "";
+  if (hex.length > 0 && !isValidHex(hex)) {
+    return t("drops.colorRefs.hexInvalid");
+  }
+  return undefined;
 }
 
 export function ColorRefCaptureModal({
@@ -183,11 +201,7 @@ export function ColorRefCaptureModal({
                         label={t("drops.colorRefs.hexLabel")}
                         placeholder={t("drops.colorRefs.hexPlaceholder")}
                         value={rs?.hex ?? ""}
-                        error={
-                          rs?.saveState === "error"
-                            ? t("drops.colorRefs.saveFailed")
-                            : undefined
-                        }
+                        error={hexFieldError(t, rs)}
                         onInput={(e: Event) =>
                           setRowState(key, {
                             hex: (e.currentTarget as HTMLInputElement).value,

@@ -105,8 +105,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // still lack a ColorReference from the locked variant snapshot minus the
   // existing references. Mounted here (not on the scope step) so it shows AFTER
   // scope is locked — non-blocking, no redirect-unmount race.
-  const snapshot: VariantSnapshotRow[] = Array.isArray(drop.variantSnapshot)
-    ? (drop.variantSnapshot as unknown as VariantSnapshotRow[])
+  // Prisma types variantSnapshot as JsonValue; narrow to unknown before the
+  // structural cast (avoids `as unknown as X` while staying type-safe — the
+  // Array.isArray guard makes the cast sound).
+  const rawSnapshot: unknown = drop.variantSnapshot;
+  const snapshot: VariantSnapshotRow[] = Array.isArray(rawSnapshot)
+    ? (rawSnapshot as VariantSnapshotRow[])
     : [];
   const existingRefs =
     drop.scopedProductIds.length === 0
