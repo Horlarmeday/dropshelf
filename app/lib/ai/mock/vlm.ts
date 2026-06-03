@@ -61,14 +61,31 @@ export class MockVlmAdapter implements VlmAdapter {
     const assetId = extractAssetId(input.imageUrl);
     const override = assetId ? overrides.get(assetId) : undefined;
 
-    const target = input.variantTargets[0];
+    // Deterministically spread photos across the variant targets instead of
+    // always picking variantTargets[0]. A real VLM classifies each photo to a
+    // different variant; the old mock collapsed every photo in a drop onto the
+    // first variant (all bindings same variant, all HERO, identical altText),
+    // which made the auto-bind output indistinguishable from a bug. We hash the
+    // assetId so the mapping is stable across retries (same asset → same
+    // variant/role) yet varies photo-to-photo. A test that needs an exact value
+    // still pins it via __setVlmResponseFor.
+    const seed = assetId ? hashString(assetId) : 0;
+    const target = input.variantTargets[seed % input.variantTargets.length];
+
+    // Role: the mock can't see sibling photos (each classify call is
+    // independent), so it can't enforce "exactly one HERO per variant". Instead
+    // it derives the role from the same assetId hash — roughly a third land on
+    // HERO, the rest GALLERY — so the auto-bind output shows a realistic mix
+    // rather than every binding being HERO.
+    const derivedRole: "HERO" | "GALLERY" =
+      seed % 3 === 0 ? "HERO" : "GALLERY";
 
     const productShopifyId =
       override?.productShopifyId ?? target.productShopifyId;
     const variantShopifyId =
       override?.variantShopifyId ?? target.variantShopifyId;
     const color = override?.color ?? target.color;
-    const role = override?.role ?? "HERO";
+    const role = override?.role ?? derivedRole;
     const confidence = override?.confidence ?? 0.95;
     const altText =
       override?.altText ??
@@ -91,4 +108,15 @@ function extractAssetId(url: string): string | null {
   const pathOnly = url.split("?")[0];
   const match = pathOnly.match(/\/([a-z0-9]+)\.[a-z]+$/i);
   return match ? match[1] : null;
+}
+
+// Small stable string hash (FNV-1a, 32-bit). Returns a non-negative int so a
+// given assetId always maps to the same variant/role across retries.
+function hashString(value: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
