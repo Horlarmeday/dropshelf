@@ -208,6 +208,23 @@ describe("pipeline tracer — happy path", () => {
     const drop = await prisma.drop.findUniqueOrThrow({ where: { id: dropId } });
     expect(drop.state).toBe("COMPLETED");
 
+    // Full-pipeline landing (issue #20 AC): a completed run feeds the Post-Drop
+    // Summary with correct counts. The merchant who finishes a pipeline lands
+    // on /summary; assert the aggregation behind it is right.
+    const { aggregateDropSummary, computeDropSummary } = await import(
+      "../../app/lib/drops"
+    );
+    const summary = computeDropSummary(
+      await aggregateDropSummary(prisma, dropId),
+    );
+    expect(summary.photosProcessed).toBe(1); // the single BOUND asset
+    expect(summary.productsUpdated).toBe(1); // one product
+    expect(summary.creditsUsed).toBe(1); // one BG_REMOVAL_DEBIT (-1)
+    expect(summary.timeSavedMinutes).toBe(1.25); // 1 photo × 1.25
+    // variantsBound counts HERO bindings only; the mock VLM derives the role
+    // from an assetId hash, so assert against the binding's actual finalRole.
+    expect(summary.variantsBound).toBe(binding.finalRole === "HERO" ? 1 : 0);
+
     await bgEvents.close();
   });
 });

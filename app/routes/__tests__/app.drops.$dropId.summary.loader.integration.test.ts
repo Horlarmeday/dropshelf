@@ -39,7 +39,7 @@ async function loadSummary(dropId: string): Promise<Response | Record<string, un
     ),
     params: { dropId },
     context: {},
-  } as Parameters<typeof loader>[0]);
+  } as unknown as Parameters<typeof loader>[0]);
   return result as Response | Record<string, unknown>;
 }
 

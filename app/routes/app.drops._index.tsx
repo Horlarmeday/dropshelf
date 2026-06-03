@@ -304,9 +304,13 @@ export default function DropsIndex() {
                   </s-table-header>
                 </s-table-header-row>
                 {data.recent.map((row) => (
-                  <s-table-row key={row.id} href={`/app/drops/${row.id}/summary`}>
+                  <s-table-row key={row.id}>
+                    {/* s-table-row has no href prop — the link lives in the
+                      Name cell so the row is still navigable to /summary. */}
                     <s-table-cell>
-                      {row.name || t("drops.list.untitled")}
+                      <s-link href={`/app/drops/${row.id}/summary`}>
+                        {row.name || t("drops.list.untitled")}
+                      </s-link>
                     </s-table-cell>
                     <s-table-cell>{formatDate(row.completedAtIso)}</s-table-cell>
                     <s-table-cell>{row.photoCount}</s-table-cell>
@@ -334,12 +338,12 @@ function InProgressDropCard({ drop }: { drop: InProgressCard }) {
   const stateLabel = t(`drops.list.state.${drop.state}`);
 
   return (
-    <s-card>
+    <s-box padding="large" borderWidth="base" borderRadius="base">
       <s-stack direction="block" gap="base">
         <s-stack direction="inline" gap="small-200" alignItems="center">
           <s-heading>{drop.name || t("drops.list.untitled")}</s-heading>
           {drop.needsReview && (
-            <s-badge tone="attention">{t("drops.list.needsReview")}</s-badge>
+            <s-badge tone="caution">{t("drops.list.needsReview")}</s-badge>
           )}
         </s-stack>
 
@@ -364,6 +368,6 @@ function InProgressDropCard({ drop }: { drop: InProgressCard }) {
 
         <s-button href={drop.route}>{t("drops.list.openDrop")}</s-button>
       </s-stack>
-    </s-card>
+    </s-box>
   );
 }
