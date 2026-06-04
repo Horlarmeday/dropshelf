@@ -123,7 +123,8 @@ export default function SummaryPage() {
 
           <s-box padding="large" borderWidth="base" borderRadius="base">
             <s-stack direction="block" gap="large">
-              {/* The eight delivered numbers, laid out in a responsive grid. */}
+              {/* The seven delivered metrics, laid out in a responsive grid.
+                The eighth summary field — the Drop name — is the page heading. */}
               <s-grid gridTemplateColumns="1fr 1fr 1fr 1fr" gap="base">
                 <SummaryStat
                   value={String(s.photosProcessed)}
