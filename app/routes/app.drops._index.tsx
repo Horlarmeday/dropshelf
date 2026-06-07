@@ -1,15 +1,23 @@
-// /app/drops — the Drops list home view (issue #20). Also rendered at /app
-// (app._index.tsx re-exports this loader + component).
+// /app/drops — the Drops list home view (issue #20, redesigned). Also rendered
+// at /app (app._index.tsx re-exports this loader + component).
 //
-// Three sections per docs/wireframes.md §1:
-//   • Title bar with a "New Drop" primary-action button (shown only when the
-//     shop has at least one Drop — the empty state owns the single CTA).
-//   • "In progress" — a 2-col grid of cards for SCOPED/UPLOADING/PROCESSING
-//     Drops (progress bar, state badge, "Needs review" badge, "Open Drop →").
-//     Hidden when there are none (no placeholder).
-//   • "Recent drops" — an s-table of COMPLETED/ARCHIVED Drops.
+// Hybrid monitor + manage layout (see tasks/redesign-drops-index.md):
+//   • Title bar with a "New Drop" primary-action button (the empty state owns
+//     the single CTA instead, so the header button is suppressed there).
+//   • Skip-trial banner — rendered in BOTH the empty and populated views when
+//     the shop has an active offer (banner !== null), not empty-only.
+//   • "In progress" s-section — a single-column list of ActiveDropRow status
+//     rows for SCOPED/UPLOADING/PROCESSING Drops. Each shows a stage label
+//     derived from the dominant pipeline status (deriveStage) — NOT a photo-
+//     count progress bar — plus a thumbnail, relative start time, and
+//     "Open Drop →". Attention rows (review / failure) sort to the top with an
+//     emphasised badge. Poll-revalidated (useActivePoll) so stages stay current.
+//     Hidden entirely when there are none.
+//   • "Recent drops" s-section — RecentDropsTable: an s-table of
+//     COMPLETED/ARCHIVED Drops with client-side status-filter chips + a sort
+//     dropdown over the loaded set.
 //   • Empty state (no Drops ever) — illustration + value statement + "Run your
-//     first Drop" + "How DropShelf works →". The skip-trial banner folds in here.
+//     first Drop" + "How DropShelf works →".
 //
 // "Open Drop" uses the loader-supplied routeForDrop path — the single source of
 // truth (app/lib/drops/routeForDrop.ts) shared with the summary route's
@@ -33,14 +41,19 @@ import {
   findDropAssetCounts,
   findDropPhotoCounts,
   findDropsNeedingReview,
+  findDropStageInfo,
+  findDropThumbnailKeys,
   findHomeDrops,
   formatHoursSaved,
   MINUTES_SAVED_PER_PHOTO,
   routeForDrop,
 } from "../lib/drops";
+import { signGet } from "../lib/r2/storage";
 import { useBillingRedirect } from "../hooks/useBillingRedirect";
-import { ProgressBar } from "../components/ProgressBar";
-import type { DropState } from "@prisma/client";
+import { useActivePoll } from "../hooks/useActivePoll";
+import { ActiveDropRow, sortActiveDrops } from "../components/ActiveDropRow";
+import { RecentDropsTable } from "../components/RecentDropsTable";
+import type { AssetPipelineStatus, DropState } from "@prisma/client";
 import type { action as skipTrialAction } from "./app.subscription.skip-trial";
 import type { loader as appLoader } from "./app";
 
@@ -48,6 +61,15 @@ import type { loader as appLoader } from "./app";
 // (CONTEXT.md §Post-Drop Summary). 50 is generous — a merchant runs a handful
 // of Drops a month — and bounds the query without a paging UI.
 const RECENT_LIMIT = 50;
+
+// Thumbnail signed-URL TTL. The home view poll-revalidates well inside this
+// window, so a thumbnail URL is always re-signed before it can expire.
+const THUMB_TTL_SECONDS = 10 * 60;
+
+// Active-drop poll cadence. The stage-based card is only honest if it's current;
+// 12s keeps the staleness window small without hammering the loader. Well inside
+// THUMB_TTL_SECONDS so signed thumbnails never expire between ticks.
+const POLL_INTERVAL_MS = 12_000;
 
 interface InProgressCard {
   readonly id: string;
@@ -57,6 +79,12 @@ interface InProgressCard {
   readonly route: string;
   readonly processed: number;
   readonly total: number;
+  // Active-card enrichment (T1): relative-time headline, stage label, and
+  // thumbnail. dominantStatus is null when the Drop has no assets yet.
+  readonly createdAtIso: string;
+  readonly dominantStatus: AssetPipelineStatus | null;
+  readonly hasFailure: boolean;
+  readonly thumbnailUrl: string | null;
 }
 
 interface RecentRow {
@@ -93,15 +121,32 @@ export const loader = async ({
   const recentIds = recent.map((d) => d.id);
 
   // Batched, no-N+1 enrichment: one grouped query each.
-  const [needingReview, assetCounts, photoCounts] = await Promise.all([
-    findDropsNeedingReview(db, inProgressIds),
-    findDropAssetCounts(db, inProgressIds),
-    findDropPhotoCounts(db, recentIds),
-  ]);
+  const [needingReview, assetCounts, stageInfo, thumbKeys, photoCounts] =
+    await Promise.all([
+      findDropsNeedingReview(db, inProgressIds),
+      findDropAssetCounts(db, inProgressIds),
+      findDropStageInfo(db, inProgressIds),
+      findDropThumbnailKeys(db, inProgressIds),
+      findDropPhotoCounts(db, recentIds),
+    ]);
+
+  // Sign one thumbnail per active drop (raw fallback baked into the key
+  // selection). Bounded by active-drop count — the recent list is text-only.
+  const signedThumbs = await Promise.all(
+    [...thumbKeys.entries()].map(
+      async ([id, key]) =>
+        [id, await signGet(key.r2Key, { ttlSeconds: THUMB_TTL_SECONDS })] as [
+          string,
+          string,
+        ],
+    ),
+  );
+  const thumbUrls = new Map<string, string>(signedThumbs);
 
   const inProgressCards: InProgressCard[] = inProgress.map((d) => {
     const needsReview = needingReview.has(d.id);
     const counts = assetCounts.get(d.id) ?? { total: 0, processed: 0 };
+    const stage = stageInfo.get(d.id);
     return {
       id: d.id,
       name: d.name ?? "",
@@ -110,6 +155,10 @@ export const loader = async ({
       route: routeForDrop(d.state, d.id, needsReview),
       processed: counts.processed,
       total: counts.total,
+      createdAtIso: d.createdAt.toISOString(),
+      dominantStatus: stage?.dominantStatus ?? null,
+      hasFailure: stage?.hasFailure ?? false,
+      thumbnailUrl: thumbUrls.get(d.id) ?? null,
     };
   });
 
@@ -119,7 +168,7 @@ export const loader = async ({
       id: d.id,
       name: d.name ?? "",
       state: d.state,
-      completedAtIso: d.completedAt ? d.completedAt.toISOString() : null,
+      completedAtIso: d.completedAt ? d.completedAt.toISOString() : d.updatedAt.toISOString(),
       photoCount,
       hoursSaved: formatHoursSaved(photoCount * MINUTES_SAVED_PER_PHOTO),
     };
@@ -131,15 +180,6 @@ export const loader = async ({
     recent: recentRows,
   };
 };
-
-// Absolute past-month date (e.g. "May 12") per docs/microcopy.md §Date/time.
-function formatDate(iso: string | null): string {
-  if (iso === null) return "—";
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-}
 
 export default function DropsIndex() {
   const data = useLoaderData<typeof loader>();
@@ -160,35 +200,43 @@ export default function DropsIndex() {
   const startNewDrop = () =>
     createDrop.submit(null, { method: "post", action: "/app/drops/new" });
 
+  // Keep active-drop stages fresh while any are in progress. Pauses on a hidden
+  // tab; no-ops entirely when there's nothing active to watch.
+  useActivePoll(data.inProgress.length > 0, POLL_INTERVAL_MS);
+
+  // Skip-trial upsell banner. Defined once and rendered in BOTH the empty and
+  // populated branches — a merchant who already has Drops is still on the offer,
+  // and showing it only on the empty state silently dropped that conversion
+  // (issue #20). `banner` comes from the parent app loader; null = no offer.
+  const skipTrialBanner =
+    banner !== null ? (
+      <s-banner tone="info">
+        <s-stack direction="inline" gap="small-200">
+          <s-paragraph>
+            {t("billing.skipTrial.banner", {
+              tier: banner.tier,
+              price: banner.priceLabel,
+            })}
+          </s-paragraph>
+          <skipTrial.Form method="post" action="/app/subscription/skip-trial">
+            <s-button
+              type="submit"
+              variant="primary"
+              loading={skipTrial.state !== "idle"}
+            >
+              {t("billing.skipTrial.cta")}
+            </s-button>
+          </skipTrial.Form>
+        </s-stack>
+      </s-banner>
+    ) : null;
+
   // Empty account: the welcome hero is the single CTA — the header "New Drop"
   // button is suppressed so it doesn't compete (see #18 header comment).
   if (data.isEmpty) {
     return (
       <s-page heading={t("drops.header.title")}>
-        {banner !== null ? (
-          <s-banner tone="info">
-            <s-stack direction="inline" gap="small-200">
-              <s-paragraph>
-                {t("billing.skipTrial.banner", {
-                  tier: banner.tier,
-                  price: banner.priceLabel,
-                })}
-              </s-paragraph>
-              <skipTrial.Form
-                method="post"
-                action="/app/subscription/skip-trial"
-              >
-                <s-button
-                  type="submit"
-                  variant="primary"
-                  loading={skipTrial.state !== "idle"}
-                >
-                  {t("billing.skipTrial.cta")}
-                </s-button>
-              </skipTrial.Form>
-            </s-stack>
-          </s-banner>
-        ) : null}
+        {skipTrialBanner}
 
         {/* Empty-state hero — two-column grid: image left, content right,
           value-prop strip below. Unchanged composition from the placeholder
@@ -267,107 +315,31 @@ export default function DropsIndex() {
         {t("drops.header.newDrop")}
       </s-button>
 
-      <s-section>
-        <s-stack direction="block" gap="large">
-          {/* In-progress section — hidden entirely when empty (no placeholder
-            card per the wireframe). */}
-          {data.inProgress.length > 0 && (
-            <s-stack direction="block" gap="base">
-              <s-heading>
-                {t("drops.list.inProgress", {
-                  count: data.inProgress.length,
-                })}
-              </s-heading>
-              <s-grid
-                gridTemplateColumns="1fr 1fr"
-                gap="base"
-              >
-                {data.inProgress.map((drop) => (
-                  <InProgressDropCard key={drop.id} drop={drop} />
-                ))}
-              </s-grid>
-            </s-stack>
-          )}
+      {skipTrialBanner}
 
-          {/* Recent drops table. */}
-          {data.recent.length > 0 && (
-            <s-stack direction="block" gap="base">
-              <s-heading>{t("drops.list.recent")}</s-heading>
-              <s-table>
-                <s-table-header-row>
-                  <s-table-header>{t("drops.list.colName")}</s-table-header>
-                  <s-table-header>{t("drops.list.colDate")}</s-table-header>
-                  <s-table-header>{t("drops.list.colPhotos")}</s-table-header>
-                  <s-table-header>{t("drops.list.colStatus")}</s-table-header>
-                  <s-table-header>
-                    {t("drops.list.colTimeSaved")}
-                  </s-table-header>
-                </s-table-header-row>
-                {data.recent.map((row) => (
-                  <s-table-row key={row.id}>
-                    {/* s-table-row has no href prop — the link lives in the
-                      Name cell so the row is still navigable to /summary. */}
-                    <s-table-cell>
-                      <s-link href={`/app/drops/${row.id}/summary`}>
-                        {row.name || t("drops.list.untitled")}
-                      </s-link>
-                    </s-table-cell>
-                    <s-table-cell>{formatDate(row.completedAtIso)}</s-table-cell>
-                    <s-table-cell>{row.photoCount}</s-table-cell>
-                    <s-table-cell>
-                      <s-badge
-                        tone={row.state === "COMPLETED" ? "success" : undefined}
-                      >
-                        {t(`drops.list.state.${row.state}`)}
-                      </s-badge>
-                    </s-table-cell>
-                    <s-table-cell>{row.hoursSaved}</s-table-cell>
-                  </s-table-row>
-                ))}
-              </s-table>
-            </s-stack>
-          )}
-        </s-stack>
-      </s-section>
-    </s-page>
-  );
-}
-
-function InProgressDropCard({ drop }: { drop: InProgressCard }) {
-  const { t } = useTranslation();
-  const stateLabel = t(`drops.list.state.${drop.state}`);
-
-  return (
-    <s-box padding="large" borderWidth="base" borderRadius="base">
-      <s-stack direction="block" gap="base">
-        <s-stack direction="inline" gap="small-200" alignItems="center">
-          <s-heading>{drop.name || t("drops.list.untitled")}</s-heading>
-          {drop.needsReview && (
-            <s-badge tone="caution">{t("drops.list.needsReview")}</s-badge>
-          )}
-        </s-stack>
-
-        <ProgressBar
-          value={drop.processed}
-          max={drop.total}
-          accessibilityLabel={t("drops.list.progressLabel", {
-            processed: drop.processed,
-            total: drop.total,
+      {/* Two separated surfaces: the live "In progress" monitor and the static
+        "Recent drops" log are different jobs, so each gets its own s-section
+        (the idiomatic Admin card). Each renders only when it has rows — an empty
+        section with a heading would read as broken. */}
+      {data.inProgress.length > 0 && (
+        <s-section
+          heading={t("drops.list.inProgress", {
+            count: data.inProgress.length,
           })}
-        />
+        >
+          <s-stack direction="block" gap="small-300">
+            {sortActiveDrops(data.inProgress).map((drop) => (
+              <ActiveDropRow key={drop.id} drop={drop} />
+            ))}
+          </s-stack>
+        </s-section>
+      )}
 
-        <s-stack direction="inline" gap="small-100" alignItems="center">
-          <s-badge>{stateLabel}</s-badge>
-          <s-text color="subdued">
-            {t("drops.list.photoProgress", {
-              processed: drop.processed,
-              total: drop.total,
-            })}
-          </s-text>
-        </s-stack>
-
-        <s-button href={drop.route}>{t("drops.list.openDrop")}</s-button>
-      </s-stack>
-    </s-box>
+      {data.recent.length > 0 && (
+        <s-section heading={t("drops.list.recent")}>
+          <RecentDropsTable rows={data.recent} />
+        </s-section>
+      )}
+    </s-page>
   );
 }

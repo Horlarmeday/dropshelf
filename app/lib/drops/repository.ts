@@ -10,7 +10,13 @@
 // Postgres and the SM-via-Prisma-transaction atomicity is half the
 // contract). If a unit-style consumer ever needs one, add it then.
 
-import type { Drop, DropState, Prisma, PrismaClient } from "@prisma/client";
+import type {
+  AssetPipelineStatus,
+  Drop,
+  DropState,
+  Prisma,
+  PrismaClient,
+} from "@prisma/client";
 
 import type { DropSummaryAggregate } from "./summary";
 
@@ -64,6 +70,11 @@ export interface UpdateScopeAndStateInput {
   readonly variantSnapshot: unknown;
   readonly lastEditedByStaffId: string;
   readonly nextState: DropState;
+  // Default name to stamp at scope-lock. Caller is responsible for the
+  // never-clobber rule (pass `fresh.name ?? derived`); when omitted, the
+  // column is left untouched. An empty string is treated as "nothing to
+  // write" so a degenerate snapshot doesn't blank an existing name.
+  readonly name?: string | null;
 }
 
 export async function updateScopeAndState(
@@ -77,6 +88,7 @@ export async function updateScopeAndState(
       variantSnapshot: input.variantSnapshot as Prisma.InputJsonValue,
       lastEditedByStaffId: input.lastEditedByStaffId,
       state: input.nextState,
+      ...(input.name ? { name: input.name } : {}),
     },
   });
 }
@@ -181,6 +193,26 @@ export interface HomeAssetCounts {
   readonly processed: number;
 }
 
+// Stage info for an in-progress Drop's card. `dominantStatus` is the single
+// pipeline status the most assets currently sit in — it drives the merchant-
+// facing stage label (deriveStage). `hasFailure` is surfaced separately because
+// a single FAILED/REJECTED asset warrants a "needs attention" treatment even
+// when it isn't the dominant status. `total` mirrors HomeAssetCounts.total so
+// the card can show "N of M" alongside the stage.
+export interface HomeStageInfo {
+  readonly total: number;
+  readonly dominantStatus: AssetPipelineStatus | null;
+  readonly hasFailure: boolean;
+}
+
+// One representative asset's storage key per Drop — the processed image when
+// present, else the raw upload (mirrors the Review screen's thumbnail fallback).
+// Drives the active-card thumbnail. Null when the Drop has no assets yet.
+export interface HomeThumbnailKey {
+  readonly r2Key: string;
+  readonly isProcessed: boolean;
+}
+
 // Loads the shop's in-progress and recent Drops in a single pair of ordered
 // queries. Recent is capped (no historical dashboards at MVP — CONTEXT.md);
 // the cap is generous enough that a normal merchant never hits it.
@@ -211,8 +243,6 @@ export async function findHomeDrops(
     db.drop.findMany({
       where: { shopId, state: { in: [...RECENT_STATES] } },
       select,
-      // completedAt is the canonical recency key for finished Drops; some
-      // legacy rows may have null completedAt, so updatedAt is the tiebreaker.
       orderBy: [
         { completedAt: { sort: "desc", nulls: "last" } },
         { updatedAt: "desc" },
@@ -264,6 +294,129 @@ export async function findDropAssetCounts(
       processed: prev.processed + (terminal.has(g.pipelineStatus) ? count : 0),
     });
   }
+  return result;
+}
+
+// Statuses that mark a Drop as needing merchant attention on its card.
+const FAILURE_ASSET_STATUSES = ["FAILED", "REJECTED"] as const;
+
+// Per-Drop stage info for active cards — the dominant pipeline status (most
+// assets), a total, and whether any asset failed. One grouped query (no N+1),
+// the same groupBy `findDropAssetCounts` runs; we just keep the full per-status
+// breakdown instead of collapsing to terminal/total. Returns a Map by dropId.
+//
+// Dominant = the status with the highest asset count; ties break by the
+// pipeline's natural order (earliest-stage wins) so the label reflects the
+// work still gating the Drop rather than whatever sorted first.
+const PIPELINE_ORDER: readonly AssetPipelineStatus[] = [
+  "PENDING_UPLOAD",
+  "UPLOADED",
+  "BG_REMOVING",
+  "BG_REMOVED",
+  "CLASSIFYING",
+  "CLASSIFIED",
+  "BINDING_TO_SHOPIFY",
+  "BOUND",
+  "FAILED",
+  "REJECTED",
+];
+
+export async function findDropStageInfo(
+  db: DropsDb | DropsTx,
+  dropIds: readonly string[],
+): Promise<ReadonlyMap<string, HomeStageInfo>> {
+  const result = new Map<string, HomeStageInfo>();
+  if (dropIds.length === 0) return result;
+
+  const groups = await db.asset.groupBy({
+    by: ["dropId", "pipelineStatus"],
+    where: { dropId: { in: [...dropIds] } },
+    _count: { _all: true },
+  });
+
+  const failure: ReadonlySet<string> = new Set(FAILURE_ASSET_STATUSES);
+  const orderOf = (s: AssetPipelineStatus): number => PIPELINE_ORDER.indexOf(s);
+
+  // Accumulate per-drop: total, running-best dominant status, any failure.
+  const best = new Map<
+    string,
+    { total: number; status: AssetPipelineStatus; count: number; hasFailure: boolean }
+  >();
+  for (const g of groups) {
+    const count = g._count._all;
+    const prev = best.get(g.dropId);
+    const hasFailure = failure.has(g.pipelineStatus);
+    if (!prev) {
+      best.set(g.dropId, {
+        total: count,
+        status: g.pipelineStatus,
+        count,
+        hasFailure,
+      });
+      continue;
+    }
+    const winsByCount = count > prev.count;
+    const tiesAndEarlier =
+      count === prev.count && orderOf(g.pipelineStatus) < orderOf(prev.status);
+    best.set(g.dropId, {
+      total: prev.total + count,
+      status: winsByCount || tiesAndEarlier ? g.pipelineStatus : prev.status,
+      count: winsByCount || tiesAndEarlier ? count : prev.count,
+      hasFailure: prev.hasFailure || hasFailure,
+    });
+  }
+
+  for (const [dropId, b] of best) {
+    result.set(dropId, {
+      total: b.total,
+      dominantStatus: b.status,
+      hasFailure: b.hasFailure,
+    });
+  }
+  return result;
+}
+
+// One representative thumbnail key per Drop — the most-recently-updated asset
+// that has a processed image, else the most-recent raw upload. Two ordered
+// queries (processed-first, then raw fallback for drops still without one),
+// both bounded by dropIds; no N+1. Returns a Map by dropId.
+export async function findDropThumbnailKeys(
+  db: DropsDb | DropsTx,
+  dropIds: readonly string[],
+): Promise<ReadonlyMap<string, HomeThumbnailKey>> {
+  const result = new Map<string, HomeThumbnailKey>();
+  if (dropIds.length === 0) return result;
+
+  // Processed images first — newest per drop wins. We over-fetch (all processed
+  // assets for these drops) but only keep the first seen per drop; the set is
+  // small (active drops only) and this avoids a correlated per-drop subquery.
+  const processed = await db.asset.findMany({
+    where: {
+      dropId: { in: [...dropIds] },
+      r2KeyProcessed: { not: null },
+    },
+    select: { dropId: true, r2KeyProcessed: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  for (const a of processed) {
+    if (result.has(a.dropId) || a.r2KeyProcessed === null) continue;
+    result.set(a.dropId, { r2Key: a.r2KeyProcessed, isProcessed: true });
+  }
+
+  // Raw fallback only for drops still without a processed image.
+  const missing = dropIds.filter((id) => !result.has(id));
+  if (missing.length > 0) {
+    const raw = await db.asset.findMany({
+      where: { dropId: { in: [...missing] } },
+      select: { dropId: true, r2KeyRaw: true },
+      orderBy: { updatedAt: "desc" },
+    });
+    for (const a of raw) {
+      if (result.has(a.dropId)) continue;
+      result.set(a.dropId, { r2Key: a.r2KeyRaw, isProcessed: false });
+    }
+  }
+
   return result;
 }
 

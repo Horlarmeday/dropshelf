@@ -45,11 +45,22 @@ export function computeDropSummary(agg: DropSummaryAggregate): DropSummary {
   };
 }
 
-// Format a minutes total as a one-decimal hours label.
+// Format a minutes total as a human time-saved label.
 //   0      → "0.0 hrs"   (no "~" — there is nothing estimated)
+//   5      → "~5 min"    (sub-hour totals read as minutes; "~0.1 hrs" undersold
+//                         small drops on the home list — issue #20)
 //   234.75 → "~3.9 hrs"  (the "~" matches the wireframe's approximate framing)
+//
+// The minutes branch checks the ROUNDED minute count, not the raw value, so a
+// near-hour total (e.g. 59.7 → rounds to 60) crosses to "~1.0 hrs" rather than
+// emitting "~60 min".
 export function formatHoursSaved(minutes: number): string {
-  const hours = minutes / 60;
-  const rounded = hours.toFixed(1);
-  return minutes === 0 ? `${rounded} hrs` : `~${rounded} hrs`;
+  if (minutes === 0) return "0.0 hrs";
+  // Floor at 1 so any positive sub-minute total still reads as "~1 min".
+  const mins = Math.max(1, Math.round(minutes));
+  if (mins < 60) {
+    return `~${mins} min`;
+  }
+  const rounded = (minutes / 60).toFixed(1);
+  return `~${rounded} hrs`;
 }

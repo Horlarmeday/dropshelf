@@ -8,6 +8,14 @@ export { createDraftDrop } from "./createDraft";
 export type { CreateDraftDropInput } from "./createDraft";
 export { lockScope } from "./lockScope";
 export type { LockScopeInput } from "./lockScope";
+export { deriveName } from "./deriveName";
+export type { DeriveNameConnectors, DeriveNameRow } from "./deriveName";
+export { deriveStage, isAttentionStage } from "./deriveStage";
+export type { DeriveStageInput, StageKey } from "./deriveStage";
+export { formatRelativeTime } from "./formatRelativeTime";
+export { applyRecentFilterSort } from "./recentFilterSort";
+export type { RecentFilter } from "./recentFilterSort";
+export { makeNameConnectors } from "./nameConnectors";
 export {
   DropNotEditableError,
   DropNotFoundError,
@@ -32,8 +40,15 @@ export {
   findHomeDrops,
   findDropsNeedingReview,
   findDropAssetCounts,
+  findDropStageInfo,
+  findDropThumbnailKeys,
   findDropPhotoCounts,
   IN_PROGRESS_STATES,
   RECENT_STATES,
 } from "./repository";
-export type { HomeDropRow, HomeAssetCounts } from "./repository";
+export type {
+  HomeDropRow,
+  HomeAssetCounts,
+  HomeStageInfo,
+  HomeThumbnailKey,
+} from "./repository";

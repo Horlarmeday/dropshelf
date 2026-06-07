@@ -26,6 +26,20 @@ vi.mock("../../shopify.server", () => ({
   },
 }));
 
+// The home loader signs an active-drop thumbnail per drop (issue #20 T1). Stub
+// signGet so the loader never reaches real R2 (no R2_* env in test); the rest
+// of the storage module is left intact. The fake URL embeds the key so tests
+// can assert which asset was chosen (processed vs raw fallback).
+const signGetMock = vi.hoisted(() =>
+  vi.fn(async (key: string) => `https://thumb.test/${key}`),
+);
+vi.mock("../../lib/r2/storage", async () => {
+  const actual = await vi.importActual<typeof import("../../lib/r2/storage")>(
+    "../../lib/r2/storage",
+  );
+  return { ...actual, signGet: signGetMock };
+});
+
 const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ??
   "postgresql://postgres:postgres@localhost:5433/dropshelf_test?schema=public";
@@ -41,6 +55,10 @@ interface InProgressDrop {
   readonly route: string;
   readonly processed: number;
   readonly total: number;
+  readonly createdAtIso: string;
+  readonly dominantStatus: string | null;
+  readonly hasFailure: boolean;
+  readonly thumbnailUrl: string | null;
 }
 interface RecentDrop {
   readonly id: string;
@@ -115,6 +133,13 @@ describe("Drops list home loader (issue #20)", () => {
       scoped.id,
     ]);
     expect(data.isEmpty).toBe(false);
+
+    // Each active card carries a valid ISO createdAt that round-trips — the
+    // "Started N ago" label parses it client-side (formatRelativeTime).
+    for (const card of data.inProgress) {
+      expect(typeof card.createdAtIso).toBe("string");
+      expect(Number.isNaN(Date.parse(card.createdAtIso))).toBe(false);
+    }
   });
 
   it("recent split: COMPLETED + ARCHIVED in recent, completedAt desc", async () => {
@@ -177,6 +202,79 @@ describe("Drops list home loader (issue #20)", () => {
     const card = data.inProgress.find((d) => d.id === drop.id);
     expect(card?.processed).toBe(2);
     expect(card?.total).toBe(4);
+  });
+
+  it("stage info: dominant status (earliest on count-tie) + failure flag", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+    const drop = await makeDrop(prisma, shop.id, { state: "PROCESSING" });
+    // One asset in each of four statuses → all tie at count 1, so the dominant
+    // is the earliest in pipeline order (BG_REMOVING). REJECTED sets hasFailure.
+    await makeAsset(prisma, drop.id, { pipelineStatus: "BOUND" });
+    await makeAsset(prisma, drop.id, { pipelineStatus: "REJECTED" });
+    await makeAsset(prisma, drop.id, { pipelineStatus: "BG_REMOVING" });
+    await makeAsset(prisma, drop.id, { pipelineStatus: "CLASSIFYING" });
+
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: shop.shopifyDomain },
+    });
+    const data = await loadHome();
+    const card = data.inProgress.find((d) => d.id === drop.id);
+    expect(card?.dominantStatus).toBe("BG_REMOVING");
+    expect(card?.hasFailure).toBe(true);
+    expect(card?.total).toBe(4);
+  });
+
+  it("stage info: count majority beats earliest-stage tiebreak", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+    const drop = await makeDrop(prisma, shop.id, { state: "PROCESSING" });
+    // CLASSIFYING is the clear majority (2 vs 1) even though BG_REMOVING is
+    // earlier in the pipeline — count wins over order.
+    await makeAsset(prisma, drop.id, { pipelineStatus: "BG_REMOVING" });
+    await makeAsset(prisma, drop.id, { pipelineStatus: "CLASSIFYING" });
+    await makeAsset(prisma, drop.id, { pipelineStatus: "CLASSIFYING" });
+
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: shop.shopifyDomain },
+    });
+    const data = await loadHome();
+    const card = data.inProgress.find((d) => d.id === drop.id);
+    expect(card?.dominantStatus).toBe("CLASSIFYING");
+    expect(card?.hasFailure).toBe(false);
+  });
+
+  it("thumbnail: processed image preferred, raw used as fallback", async () => {
+    const shop = await makeShop(prisma, { subscriptionStatus: "ACTIVE" });
+
+    // Drop with a processed image → thumbnail signs the processed key.
+    const withProcessed = await makeDrop(prisma, shop.id, { state: "PROCESSING" });
+    await makeAsset(prisma, withProcessed.id, {
+      pipelineStatus: "BG_REMOVED",
+      r2KeyProcessed: "shops/test/processed/hero.png",
+    });
+
+    // Drop with only a raw upload → thumbnail falls back to the raw key.
+    const rawOnly = await makeDrop(prisma, shop.id, { state: "UPLOADING" });
+    const rawAsset = await makeAsset(prisma, rawOnly.id, {
+      pipelineStatus: "UPLOADED",
+    });
+
+    // Drop with no assets at all → null thumbnail, no sign call.
+    const empty = await makeDrop(prisma, shop.id, { state: "SCOPED" });
+
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: shop.shopifyDomain },
+    });
+    const data = await loadHome();
+
+    const processedCard = data.inProgress.find((d) => d.id === withProcessed.id);
+    const rawCard = data.inProgress.find((d) => d.id === rawOnly.id);
+    const emptyCard = data.inProgress.find((d) => d.id === empty.id);
+
+    expect(processedCard?.thumbnailUrl).toBe(
+      "https://thumb.test/shops/test/processed/hero.png",
+    );
+    expect(rawCard?.thumbnailUrl).toBe(`https://thumb.test/${rawAsset.r2KeyRaw}`);
+    expect(emptyCard?.thumbnailUrl).toBeNull();
   });
 
   it("recent drop carries photoCount and a time-saved label", async () => {

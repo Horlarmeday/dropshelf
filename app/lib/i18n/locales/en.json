@@ -9,6 +9,10 @@
       "title": "Drops",
       "newDrop": "New Drop"
     },
+    "name": {
+      "join": " + ",
+      "andMore": "{{first}} + {{count}} more"
+    },
     "empty": {
       "title": "Run a Drop",
       "value": "Turn raw lookbook photos into live product variants in one flow.",
@@ -166,6 +170,22 @@
       "colPhotos": "Photos",
       "colStatus": "Status",
       "colTimeSaved": "Time saved",
+      "startedAgo": "Started {{rel}}",
+      "filterAll": "All",
+      "sortLabel": "Sort",
+      "sortNewest": "Newest first",
+      "sortOldest": "Oldest first",
+      "emptyFiltered": "No drops match this filter.",
+      "stage": {
+        "uploading": "Uploading photos",
+        "removingBackgrounds": "Removing backgrounds",
+        "matchingVariants": "Matching to variants",
+        "publishing": "Publishing to Shopify",
+        "finishing": "Finishing up",
+        "processing": "Processing",
+        "readyToReview": "Ready to review",
+        "needsAttention": "Needs attention"
+      },
       "state": {
         "DRAFT": "Draft",
         "SCOPED": "Scoped",
