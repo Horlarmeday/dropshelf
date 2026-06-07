@@ -19,6 +19,7 @@
 import { IllegalTransitionError, transition } from "../drop-state";
 import type { ShopifyClient } from "../shopify/variantSnapshot";
 
+import { deriveName, type DeriveNameConnectors } from "./deriveName";
 import {
   DropNotEditableError,
   DropNotFoundError,
@@ -40,6 +41,11 @@ export interface LockScopeInput {
   readonly db: DropsDb;
   readonly shopifyClient: ShopifyClient;
   readonly now: Date;
+  // Locale-resolved connector strings for the auto-generated default name.
+  // Injected (not imported from i18n) so this service stays locale-agnostic
+  // and unit-testable. Optional: when omitted, no name is derived and the
+  // column is left to its existing value (e.g. callers that don't care).
+  readonly nameConnectors?: DeriveNameConnectors;
 }
 
 export async function lockScope(input: LockScopeInput): Promise<DropRow> {
@@ -90,6 +96,14 @@ export async function lockScope(input: LockScopeInput): Promise<DropRow> {
     return a.position - b.position;
   });
 
+  // Default name derived from the (now sorted) snapshot, so it reads in the
+  // same productId order the snapshot is frozen in. Empty string when no
+  // connectors are supplied or the snapshot yields nothing — the never-clobber
+  // coalesce below means an empty derivation can't blank an existing name.
+  const derivedName = input.nameConnectors
+    ? deriveName(snapshot, input.nameConnectors)
+    : "";
+
   try {
     return await input.db.$transaction(async (tx) => {
       // Re-read inside the tx so we transition against the row's current
@@ -113,6 +127,8 @@ export async function lockScope(input: LockScopeInput): Promise<DropRow> {
         variantSnapshot: snapshot,
         lastEditedByStaffId: input.staffId,
         nextState,
+        // Never clobber a name the merchant (or a prior lock) already set.
+        name: fresh.name ?? derivedName,
       });
     });
   } catch (err) {

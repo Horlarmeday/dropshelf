@@ -38,3 +38,4 @@ yarn.lock
 
 # Test coverage reports
 /coverage/
+.claude/scheduled_tasks.lock

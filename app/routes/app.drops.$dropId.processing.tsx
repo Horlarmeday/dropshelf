@@ -90,7 +90,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     return redirect(`/app/drops/new/upload?dropId=${drop.id}`);
   }
   if (drop.state === "COMPLETED" || drop.state === "ARCHIVED") {
-    return redirect(`/app/drops/${drop.id}/review`);
+    // A finished Drop belongs on the summary, not the (now-empty) review queue
+    // (issue #20). Matches routeForDrop(COMPLETED) === /summary.
+    return redirect(`/app/drops/${drop.id}/summary`);
   }
 
   const [assets, pendingReviewCount, dropRow] = await Promise.all([
@@ -237,10 +239,15 @@ export default function ProcessingPage() {
     return { seconds: perAsset * remaining };
   }, [counts.done, counts.total, startedAt]);
 
-  // Auto-redirect when the Drop advances to COMPLETED mid-view.
+  // Auto-redirect when the Drop advances to COMPLETED mid-view. Route straight
+  // to /summary (issue #20) — the worker fires PIPELINE_DRAINED → COMPLETED
+  // only once every binding is resolved (no PENDING_REVIEW remains), so there
+  // is nothing left to review. The previous hop to /review just bounced
+  // forward (review's loader redirects COMPLETED → /summary); going direct
+  // avoids the double hop and matches routeForDrop(COMPLETED) === /summary.
   useEffect(() => {
     if (dropState === "COMPLETED" || dropState === "ARCHIVED") {
-      navigate(`/app/drops/${data.dropId}/review`);
+      navigate(`/app/drops/${data.dropId}/summary`);
     }
   }, [dropState, data.dropId, navigate]);
 

@@ -95,16 +95,18 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<R
 
   await prisma.drop.update({
     where: { id: drop.id },
-    data: { state: nextState },
+    // Stamp completedAt alongside the state so the Drops list "Recent drops"
+    // table (issue #20) can sort/date by it — the worker's maybeCompleteDrop
+    // already does this; the merchant-driven Finish must too, or a Finish-
+    // completed Drop would have a null completedAt.
+    data: { state: nextState, completedAt: new Date() },
   });
 
   return json(200, {
     dropId: drop.id,
     state: nextState,
-    // Per the issue scope: the Summary route doesn't exist yet (#19+). The
-    // redirect target is canonical; until the route lands the merchant
-    // will see a 404 on /summary, acceptable for this slice and surfaced
-    // in the PR. The UI follows this redirect with `useNavigate`.
+    // The Summary route (#20) is the canonical destination. The UI follows
+    // this redirect with `useNavigate`.
     redirectTo: `/app/drops/${drop.id}/summary`,
   });
 }

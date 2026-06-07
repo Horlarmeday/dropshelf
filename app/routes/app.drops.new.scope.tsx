@@ -33,6 +33,7 @@ import {
   DropNotFoundError,
   ProductLockConflictError,
   lockScope,
+  makeNameConnectors,
   type ProductLockConflict,
 } from "../lib/drops";
 import type { ShopifyClient } from "../lib/shopify/variantSnapshot";
@@ -238,6 +239,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       db,
       shopifyClient,
       now: new Date(),
+      nameConnectors: makeNameConnectors(),
     });
     return redirect(`/app/drops/new/upload?dropId=${drop.id}`);
   } catch (err) {

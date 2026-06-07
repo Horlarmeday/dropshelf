@@ -9,6 +9,10 @@
       "title": "Drops",
       "newDrop": "New Drop"
     },
+    "name": {
+      "join": " + ",
+      "andMore": "{{first}} + {{count}} more"
+    },
     "empty": {
       "title": "Run a Drop",
       "value": "Turn raw lookbook photos into live product variants in one flow.",
@@ -152,6 +156,57 @@
       "rollbackBanner": "Couldn't save your decision.",
       "retry": "Retry",
       "swatchMissingTitle": "No color reference for this color yet"
+    },
+    "list": {
+      "inProgress": "In progress ({{count}})",
+      "recent": "Recent drops",
+      "openDrop": "Open Drop →",
+      "needsReview": "Needs review",
+      "untitled": "Untitled Drop",
+      "progressLabel": "{{processed}} of {{total}} photos processed",
+      "photoProgress": "{{processed}}/{{total}} photos",
+      "colName": "Name",
+      "colDate": "Date",
+      "colPhotos": "Photos",
+      "colStatus": "Status",
+      "colTimeSaved": "Time saved",
+      "startedAgo": "Started {{rel}}",
+      "filterAll": "All",
+      "sortLabel": "Sort",
+      "sortNewest": "Newest first",
+      "sortOldest": "Oldest first",
+      "emptyFiltered": "No drops match this filter.",
+      "stage": {
+        "uploading": "Uploading photos",
+        "removingBackgrounds": "Removing backgrounds",
+        "matchingVariants": "Matching to variants",
+        "publishing": "Publishing to Shopify",
+        "finishing": "Finishing up",
+        "processing": "Processing",
+        "readyToReview": "Ready to review",
+        "needsAttention": "Needs attention"
+      },
+      "state": {
+        "DRAFT": "Draft",
+        "SCOPED": "Scoped",
+        "UPLOADING": "Uploading",
+        "PROCESSING": "Processing",
+        "COMPLETED": "Completed",
+        "ARCHIVED": "Archived"
+      }
+    },
+    "summary": {
+      "subheading": "Here's what DropShelf delivered for this Drop.",
+      "photosProcessed": "Photos processed",
+      "variantsBound": "Variants bound",
+      "productsUpdated": "Products updated",
+      "creditsUsed": "Credits used",
+      "timeSaved": "Estimated time saved",
+      "altTexts": "Alt texts generated",
+      "corrections": "Review Queue corrections",
+      "viewInAdmin": "View Products in Shopify Admin",
+      "backToDrops": "Back to Drops",
+      "newDrop": "Start a new Drop"
     }
   },
   "settings": {
