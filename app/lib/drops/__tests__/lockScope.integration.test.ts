@@ -58,6 +58,13 @@ function throwingShopifyClient(err: Error): ShopifyClient {
   };
 }
 
+// Mirrors the en.json drops.name.* shape the scope action resolves. Kept inline
+// so this test exercises the name wiring without importing the i18n singleton.
+const NAME_CONNECTORS = {
+  join: " + ",
+  andMore: (first: string, count: number) => `${first} + ${count} more`,
+};
+
 const SAMPLE_GIDS = [
   "gid://shopify/Product/1",
   "gid://shopify/Product/2",
@@ -112,10 +119,15 @@ describe("lockScope (integration)", () => {
         db: prisma,
         shopifyClient: fakeShopifyClient(SAMPLE_ROWS),
         now: new Date("2026-05-23T10:00:00Z"),
+        nameConnectors: NAME_CONNECTORS,
       });
 
       expect(updated.state).toBe("SCOPED");
       expect([...updated.scopedProductIds].sort()).toEqual([...SAMPLE_GIDS].sort());
+
+      // Default name derived from the snapshot in productId order:
+      // Hat (Product/1), Mug (Product/2), Tee (Product/3) → "Hat + 2 more".
+      expect(updated.name).toBe("Hat + 2 more");
 
       const snapshot = updated.variantSnapshot as Array<Record<string, unknown>>;
       expect(Array.isArray(snapshot)).toBe(true);
@@ -162,6 +174,82 @@ describe("lockScope (integration)", () => {
       expect(reloaded.state).toBe("SCOPED");
       expect((reloaded.variantSnapshot as unknown[]).length).toBe(12);
       expect(reloaded.scopedProductIds.length).toBe(3);
+    });
+  });
+
+  describe("default name generation", () => {
+    it("single product → bare product title", async () => {
+      const shop = await makeShop(prisma);
+      const draft = await createDraftDrop({
+        shopId: shop.id,
+        staffId: "creator",
+        db: prisma,
+        now: new Date("2026-05-23T09:00:00Z"),
+      });
+
+      const oneProductRows = SAMPLE_ROWS.filter(
+        (r) => r.productId === "gid://shopify/Product/1",
+      );
+      const updated = await lockScope({
+        dropId: draft.id,
+        productGids: ["gid://shopify/Product/1"],
+        staffId: "editor",
+        db: prisma,
+        shopifyClient: fakeShopifyClient(oneProductRows),
+        now: new Date("2026-05-23T10:00:00Z"),
+        nameConnectors: NAME_CONNECTORS,
+      });
+
+      expect(updated.name).toBe("Hat");
+    });
+
+    it("does NOT overwrite a name that was already set on the drop", async () => {
+      const shop = await makeShop(prisma);
+      const draft = await createDraftDrop({
+        shopId: shop.id,
+        staffId: "creator",
+        db: prisma,
+        now: new Date("2026-05-23T09:00:00Z"),
+      });
+      // Simulate a merchant-set name on the DRAFT before scope-lock.
+      await prisma.drop.update({
+        where: { id: draft.id },
+        data: { name: "Spring Capsule" },
+      });
+
+      const updated = await lockScope({
+        dropId: draft.id,
+        productGids: SAMPLE_GIDS,
+        staffId: "editor",
+        db: prisma,
+        shopifyClient: fakeShopifyClient(SAMPLE_ROWS),
+        now: new Date("2026-05-23T10:00:00Z"),
+        nameConnectors: NAME_CONNECTORS,
+      });
+
+      expect(updated.name).toBe("Spring Capsule");
+      expect(updated.state).toBe("SCOPED");
+    });
+
+    it("no connectors supplied → name left null", async () => {
+      const shop = await makeShop(prisma);
+      const draft = await createDraftDrop({
+        shopId: shop.id,
+        staffId: "creator",
+        db: prisma,
+        now: new Date("2026-05-23T09:00:00Z"),
+      });
+
+      const updated = await lockScope({
+        dropId: draft.id,
+        productGids: SAMPLE_GIDS,
+        staffId: "editor",
+        db: prisma,
+        shopifyClient: fakeShopifyClient(SAMPLE_ROWS),
+        now: new Date("2026-05-23T10:00:00Z"),
+      });
+
+      expect(updated.name).toBeNull();
     });
   });
 
