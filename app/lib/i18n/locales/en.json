@@ -213,7 +213,19 @@
     "title": "Settings",
     "brandCanvas": {
       "heading": "Brand Canvas",
-      "placeholder": "Set the background canvas applied to every processed photo."
+      "intro": "The background applied to every processed photo. Choose a solid color or upload a texture.",
+      "solidColor": "Solid color",
+      "texture": "Texture",
+      "hexLabel": "Background color",
+      "invalidHex": "Enter a valid hex color, like #1A2B3C.",
+      "textureLabel": "Texture image",
+      "textureHelp": "JPG or PNG, up to {{maxMb}} MB.",
+      "textureTooLarge": "That image is too large. Keep it under {{maxMb}} MB.",
+      "unsupportedMime": "Unsupported file type. Upload a JPG or PNG.",
+      "previewCaption": "Preview",
+      "previewAlt": "Sample product photo composited onto the chosen canvas",
+      "save": "Save",
+      "discard": "Discard"
     },
     "planBilling": {
       "heading": "Plan & Billing",
