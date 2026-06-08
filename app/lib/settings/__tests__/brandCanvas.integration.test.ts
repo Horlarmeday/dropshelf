@@ -221,6 +221,37 @@ describe("saveBrandCanvas (issue #21)", () => {
     expect(await auditRows(shop.id)).toHaveLength(0);
   });
 
+  it("empty texture: 0 bytes rejected, nothing persisted, no upload, no audit", async () => {
+    const shop = await makeShop(prisma);
+    const { deps, puts } = makeDeps();
+
+    await expect(
+      saveBrandCanvas(
+        shop.id,
+        { kind: "texture", bytes: new Uint8Array(0), contentType: "image/png" },
+        deps,
+      ),
+    ).rejects.toMatchObject({ code: "missing_texture" });
+
+    expect(puts).toHaveLength(0);
+    const fresh = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
+    expect(fresh.brandCanvasR2Key).toBeNull();
+    expect(await auditRows(shop.id)).toHaveLength(0);
+  });
+
+  it("empty hex string: rejected as invalid_hex, nothing persisted", async () => {
+    const shop = await makeShop(prisma, { brandCanvasHex: "#000000" });
+    const { deps } = makeDeps();
+
+    await expect(
+      saveBrandCanvas(shop.id, { kind: "hex", hex: "" }, deps),
+    ).rejects.toMatchObject({ code: "invalid_hex" });
+
+    const fresh = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
+    expect(fresh.brandCanvasHex).toBe("#000000");
+    expect(await auditRows(shop.id)).toHaveLength(0);
+  });
+
   it("default: a shop with both fields null resolves to the #ffffff solid default", async () => {
     const shop = await makeShop(prisma);
     const fresh = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });

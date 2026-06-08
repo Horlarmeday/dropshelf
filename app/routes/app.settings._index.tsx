@@ -116,6 +116,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     select: { id: true },
   });
 
+  // Reject an oversized body BEFORE `request.formData()` buffers the whole
+  // multipart payload into memory. The 5 MB cap in `saveBrandCanvas` is the
+  // authoritative gate on the texture bytes; this Content-Length pre-check is a
+  // cheap guard so a client can't force buffering of an arbitrarily large body
+  // just to be rejected after the fact. The slack (cap + 1 MB) covers multipart
+  // boundary/field overhead so a legitimate ~5 MB texture is never spuriously
+  // rejected here — the exact byte cap still runs in the module.
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_BRAND_CANVAS_BYTES + 1024 * 1024) {
+    return { errorCode: "texture_too_large" as const } satisfies BrandCanvasActionData;
+  }
+
   const form = await request.formData();
   const kind = form.get("kind");
 
@@ -184,6 +196,31 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 const SAVE_BAR_ID = "brand-canvas-save-bar";
 const ACCEPT_ATTR = SUPPORTED_MIME_TYPES.join(",");
 
+// Polaris Web Components surface their value/files/values on the event's
+// `currentTarget` (the custom element), which the DOM types as a bare
+// `EventTarget`. These readers narrow that to the specific shape each control
+// exposes WITHOUT an `as unknown as X` double-cast (AC: zero `as unknown as`):
+// `EventTarget` has no index signature, so a single `as` to a record of unknown
+// is a legal widening, and we read the field back with a runtime type guard.
+function readCurrentTarget(e: Event): Record<string, unknown> {
+  return (e.currentTarget ?? {}) as Record<string, unknown>;
+}
+
+function readStringProp(e: Event, prop: string): string {
+  const value = readCurrentTarget(e)[prop];
+  return typeof value === "string" ? value : "";
+}
+
+function readFilesProp(e: Event): File[] {
+  const value = readCurrentTarget(e).files;
+  return Array.isArray(value) ? (value.filter((f): f is File => f instanceof File)) : [];
+}
+
+function readValuesProp(e: Event): string[] {
+  const value = readCurrentTarget(e).values;
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
 export default function SettingsIndex() {
   const { t } = useTranslation();
   const data = useLoaderData<typeof loader>() as BrandCanvasLoaderData;
@@ -229,6 +266,11 @@ function BrandCanvasSection({ data }: BrandCanvasSectionProps) {
   const [textureFile, setTextureFile] = useState<File | null>(null);
   // Object URL for previewing a freshly-picked (unsaved) texture.
   const [texturePreviewUrl, setTexturePreviewUrl] = useState<string | null>(null);
+  // Client-side reject feedback, mirrored from the server codes so the message
+  // is identical whether a bad file is caught by the WC's `accept` filter
+  // (drag-drop / picker) or by the server gate (crafted POST). A fresh client
+  // reject takes precedence over the last submit's server error.
+  const [clientError, setClientError] = useState<BrandCanvasErrorCode | null>(null);
 
   useEffect(() => {
     return () => {
@@ -249,6 +291,7 @@ function BrandCanvasSection({ data }: BrandCanvasSectionProps) {
       setKind(next.kind);
       setHex(next.hex);
       setTextureFile(null);
+      setClientError(null);
       setTexturePreviewUrl((prev) => {
         if (prev !== null) URL.revokeObjectURL(prev);
         return null;
@@ -263,31 +306,50 @@ function BrandCanvasSection({ data }: BrandCanvasSectionProps) {
     return textureFile !== null;
   }, [kind, hex, textureFile, persisted]);
 
-  const errorCode = fetcher.data?.ok ? undefined : fetcher.data?.errorCode;
+  const serverError = fetcher.data?.ok ? undefined : fetcher.data?.errorCode;
+  const errorCode = clientError ?? serverError;
 
   const handleHexChange = useCallback((e: Event) => {
-    const target = e.currentTarget as unknown as { value: string };
-    setHex(target.value);
+    setHex(readStringProp(e, "value"));
   }, []);
 
   const handleKindChange = useCallback((next: BrandCanvasKind) => {
     setKind(next);
+    setClientError(null);
   }, []);
 
-  const handleDropZone = useCallback((e: Event) => {
-    const target = e.currentTarget as unknown as { files: File[] | null; value: "" | null };
-    const selected = target.files ?? [];
-    const file = selected[0];
-    if (file !== undefined) {
-      setTextureFile(file);
-      setTexturePreviewUrl((prev) => {
-        if (prev !== null) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
-    }
+  const stageTexture = useCallback((file: File) => {
+    setClientError(null);
+    setTextureFile(file);
+    setTexturePreviewUrl((prev) => {
+      if (prev !== null) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+  }, []);
+
+  const handleDropZone = useCallback(
+    (e: Event) => {
+      const file = readFilesProp(e)[0];
+      if (file !== undefined) stageTexture(file);
+    },
+    [stageTexture],
+  );
+
+  // s-drop-zone fires `droprejected` when a dragged/selected file fails the
+  // `accept` filter — without this the file is silently dropped and the
+  // merchant sees nothing. Surface the same "unsupported type" message the
+  // server would return so the rejection is always visible.
+  const handleDropRejected = useCallback(() => {
+    setClientError("unsupported_mime");
   }, []);
 
   const submit = useCallback(() => {
+    // Double-submit guard in JS, not just on the Save Bar button: a known App
+    // Bridge limitation is that `disabled`/`loading` on `ui-save-bar` child
+    // buttons can be inert, so a rapid double-click could otherwise fire two
+    // POSTs. Bail if a submit is already in flight.
+    if (fetcher.state !== "idle") return;
+    setClientError(null);
     const body = new FormData();
     body.set("kind", kind);
     if (kind === "hex") {
@@ -306,6 +368,7 @@ function BrandCanvasSection({ data }: BrandCanvasSectionProps) {
     setKind(persisted.kind);
     setHex(persisted.hex);
     setTextureFile(null);
+    setClientError(null);
     setTexturePreviewUrl((prev) => {
       if (prev !== null) URL.revokeObjectURL(prev);
       return null;
@@ -339,6 +402,8 @@ function BrandCanvasSection({ data }: BrandCanvasSectionProps) {
         </button>
       </SaveBar>
 
+      <s-paragraph>{t("settings.brandCanvas.intro")}</s-paragraph>
+
       <s-grid gridTemplateColumns="1fr 1fr" gap="large">
         {/* Controls column */}
         <s-stack direction="block" gap="base">
@@ -346,8 +411,7 @@ function BrandCanvasSection({ data }: BrandCanvasSectionProps) {
             name="brand-canvas-kind"
             values={[kind]}
             onChange={(e: Event) => {
-              const target = e.currentTarget as unknown as { values: string[] };
-              const next = target.values[0];
+              const next = readValuesProp(e)[0];
               if (next === "hex" || next === "texture") handleKindChange(next);
             }}
           >
@@ -369,6 +433,7 @@ function BrandCanvasSection({ data }: BrandCanvasSectionProps) {
                 label={t("settings.brandCanvas.textureLabel")}
                 accept={ACCEPT_ATTR}
                 onChange={handleDropZone}
+                onDropRejected={handleDropRejected}
               />
               <s-text tone="neutral">
                 {t("settings.brandCanvas.textureHelp", {
