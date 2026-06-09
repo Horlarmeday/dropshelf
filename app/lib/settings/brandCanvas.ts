@@ -1,16 +1,19 @@
-// Brand Canvas save module (issue #21).
+// Brand Canvas save module (issue #21) — SERVER-ONLY.
 //
-// The testable seam under the Settings route's action. The route handles
-// `authenticate.admin` + shop resolution + form parsing; this module owns the
-// *decision* part: validate the submitted canvas, enforce the hex/texture
-// mutual-exclusion invariant, write the bytes (texture only), persist, and
-// append one AuditLog row. Extracted so the integration test drives it with
-// real Postgres + a fake `putObject` rather than booting the whole route.
+// Imports `node:crypto` for the content-addressed R2 key, so it must never be
+// imported into the client bundle. The Settings route's component imports the
+// canvas constants/types from `brandCanvas.shared.ts` (crypto-free) instead;
+// only the route's `action` imports this module. See brandCanvas.shared.ts for
+// the why (the "node:crypto externalized for browser" trap).
+//
+// This module owns the *decision* part under the Settings action: validate the
+// submitted canvas, enforce the hex/texture mutual-exclusion invariant, write
+// the bytes (texture only), persist, and append one AuditLog row. Extracted so
+// the integration test drives it with real Postgres + a fake `putObject`.
 //
 // Mutual exclusion is enforced HERE, not in the schema: a hex save nulls
-// `brandCanvasR2Key`, a texture save nulls `brandCanvasHex`. The schema keeps
-// both columns nullable; this function is the single writer that guarantees at
-// most one is ever set.
+// `brandCanvasR2Key`, a texture save nulls `brandCanvasHex`. This function is
+// the single writer that guarantees at most one is ever set.
 //
 // Validation is server-authoritative: the 5 MB cap and the JPEG/PNG mime gate
 // live here (stricter than r2/storage's shared 50 MB cap), so a client that
@@ -22,57 +25,33 @@ import type { PrismaClient } from "@prisma/client";
 
 import { normalizeHex } from "../color-references/hex";
 import { SUPPORTED_MIME_TYPES, type SupportedMimeType } from "../r2/storage";
+import {
+  BRAND_CANVAS_AUDIT_ACTION,
+  DEFAULT_BRAND_CANVAS_HEX,
+  MAX_BRAND_CANVAS_BYTES,
+  type BrandCanvasErrorCode,
+  type BrandCanvasState,
+} from "./brandCanvas.shared";
 
-// 5 MB — the Brand Canvas texture cap (issue #21 AC). Deliberately stricter
-// than r2/storage's shared MAX_OBJECT_SIZE_BYTES (50 MB); enforced here so the
-// gate is server-authoritative for this surface.
-export const MAX_BRAND_CANVAS_BYTES = 5 * 1024 * 1024;
+// Re-export the client-safe surface so existing importers (tests, the action's
+// error handling) keep a single entry point, while the values themselves carry
+// no node: dependency.
+export {
+  BRAND_CANVAS_AUDIT_ACTION,
+  DEFAULT_BRAND_CANVAS_HEX,
+  MAX_BRAND_CANVAS_BYTES,
+  resolveBrandCanvasState,
+} from "./brandCanvas.shared";
+export type {
+  BrandCanvasErrorCode,
+  BrandCanvasKind,
+  BrandCanvasState,
+} from "./brandCanvas.shared";
 
 // Short content hash for the R2 key. 12 hex chars = 48 bits — collision-safe
 // for the one-canvas-per-shop cardinality, and keeps the key short. Content-
 // addressed so re-uploading identical bytes is idempotent on the key.
 const SHORT_HASH_LENGTH = 12;
-
-export const BRAND_CANVAS_AUDIT_ACTION = "settings.brand_canvas_updated";
-
-export type BrandCanvasKind = "hex" | "texture";
-
-export interface BrandCanvasState {
-  readonly kind: BrandCanvasKind;
-  // Canonical lowercase #rrggbb when kind === "hex" (default #ffffff).
-  readonly hex: string;
-  // Present when kind === "texture".
-  readonly r2Key: string | null;
-}
-
-// The default applied to any shop with neither field set.
-export const DEFAULT_BRAND_CANVAS_HEX = "#ffffff";
-
-export function resolveBrandCanvasState(shop: {
-  brandCanvasHex?: string | null;
-  brandCanvasR2Key?: string | null;
-}): BrandCanvasState {
-  // Treat undefined like null: the DB always returns null for an unset column,
-  // but a partial caller (or a test mock) may omit the field entirely.
-  if (shop.brandCanvasR2Key != null) {
-    return { kind: "texture", hex: DEFAULT_BRAND_CANVAS_HEX, r2Key: shop.brandCanvasR2Key };
-  }
-  return {
-    kind: "hex",
-    hex: shop.brandCanvasHex ?? DEFAULT_BRAND_CANVAS_HEX,
-    r2Key: null,
-  };
-}
-
-// Discriminated validation-error codes. The route maps these to a fetcher
-// payload the component renders; the test asserts the code + that nothing was
-// persisted.
-export type BrandCanvasErrorCode =
-  | "invalid_hex"
-  | "missing_texture"
-  | "unsupported_mime"
-  | "texture_too_large"
-  | "invalid_kind";
 
 export class BrandCanvasValidationError extends Error {
   readonly code: BrandCanvasErrorCode;

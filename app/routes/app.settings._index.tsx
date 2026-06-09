@@ -31,15 +31,23 @@ import { SaveBar } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { putObject, signGet, SUPPORTED_MIME_TYPES } from "../lib/r2/storage";
+// Client-safe canvas constants/types (no node: deps) — used by the component.
+// MUST come from the `.shared` module, not `brandCanvas.ts`, which imports
+// `node:crypto` and would break the client bundle (the route module fails to
+// load on client-side navigation with "node:crypto externalized").
 import {
-  BrandCanvasValidationError,
   DEFAULT_BRAND_CANVAS_HEX,
   MAX_BRAND_CANVAS_BYTES,
   resolveBrandCanvasState,
-  saveBrandCanvas,
   type BrandCanvasErrorCode,
   type BrandCanvasKind,
-} from "../lib/settings/brandCanvas";
+} from "../lib/settings/brandCanvas.shared";
+// NOTE: the server-only save logic (`saveBrandCanvas` + `BrandCanvasValidationError`,
+// which import `node:crypto`) is loaded LAZILY inside the action via dynamic
+// `import()`, never at module top level. A top-level import isn't reliably
+// stripped from the client bundle by React Router's server-code elimination —
+// the same trap app.drops.new.scope.tsx documents for `clientForShop`. The
+// dynamic import keeps `node:crypto` out of the browser graph entirely.
 
 // A representative transparent-apparel cutout used by the live preview when the
 // shop has no processed asset yet. Hosted on the same project-owned Cloudinary
@@ -130,6 +138,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   const form = await request.formData();
   const kind = form.get("kind");
+
+  // Lazy server-only import (keeps node:crypto out of the client bundle).
+  const { saveBrandCanvas, BrandCanvasValidationError } = await import(
+    "../lib/settings/brandCanvas"
+  );
 
   try {
     if (kind === "hex") {
