@@ -6,12 +6,13 @@
 // without asserting on layout. Layout/copy verification is the human
 // click-through gap surfaced in the PR.
 //
-// The auth boundary is `app/routes/app.tsx`. The settings/help child loaders
-// return null and rely on the parent. The Drops home loader (`app._index` /
+// The auth boundary is `app/routes/app.tsx`. The /help child loader returns
+// null and relies on the parent. The Drops home loader (`app._index` /
 // `app.drops._index`) re-calls `authenticate.admin` as of #20 — it needs the
-// shop to query the in-progress/recent Drop split (mirrors the wizard step
-// loaders, which also re-auth). Full coverage of that split lives in
-// app._index.integration.test.ts.
+// shop to query the in-progress/recent Drop split — and the /settings loader
+// does the same as of #21 to resolve the shop's brand-canvas config (both
+// mirror the wizard step loaders, which also re-auth). Full coverage of those
+// flows lives in app._index.integration.test.ts and brandCanvas's suite.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -48,7 +49,13 @@ vi.mock("../../db.server", () => ({
       count: vi.fn(async () => 0),
     },
     binding: { groupBy: vi.fn(async () => []) },
-    asset: { groupBy: vi.fn(async () => []) },
+    asset: {
+      groupBy: vi.fn(async () => []),
+      // The /app/settings loader (#21) queries the most-recent processed asset
+      // for the live-preview sample subject; none here → null → the loader
+      // uses the bundled fallback illustration.
+      findFirst: vi.fn(async () => null),
+    },
   },
 }));
 
@@ -144,11 +151,28 @@ describe("top-nav route loaders", () => {
     expect(result).toMatchObject({ isEmpty: true, inProgress: [], recent: [] });
   });
 
-  it("/app/settings loader resolves without calling authenticate.admin", async () => {
+  it("/app/settings loader re-auths and returns the brand-canvas config (#21)", async () => {
+    // As of #21 the Settings loader resolves shop-scoped canvas config, so it
+    // re-calls authenticate.admin — same pattern as the Drops home loader (#20)
+    // and the wizard step loaders. The parent app.tsx is still the shell
+    // boundary; re-authing here is how a child loader gets `session.shop`.
+    authenticateAdmin.mockResolvedValueOnce({
+      session: { shop: "example.myshopify.com" },
+    });
     const { loader } = await import("../app.settings._index");
-    const result = await loader();
-    expect(result).toBeNull();
-    expect(authenticateAdmin).not.toHaveBeenCalled();
+    const result = await loader({
+      request: buildRequest("/app/settings"),
+      params: {},
+      context: {},
+    } as Parameters<typeof loader>[0]);
+    expect(authenticateAdmin).toHaveBeenCalled();
+    // Shop has no canvas fields set → default #ffffff solid; no processed asset
+    // → the bundled sample-subject fallback URL.
+    expect(result).toMatchObject({
+      kind: "hex",
+      hex: "#ffffff",
+      textureUrl: null,
+    });
   });
 
   it("/app/help loader resolves without calling authenticate.admin", async () => {
