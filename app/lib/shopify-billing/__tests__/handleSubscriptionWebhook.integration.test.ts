@@ -81,6 +81,12 @@ describe("handleSubscriptionWebhook (integration)", () => {
       where: { shopId: shop.id, action: "subscription.activated" },
     });
     expect(audits).toHaveLength(1);
+    // #50 enrichment: the activated row carries the subscribed tier so
+    // first-subscription tier is queryable without a synthetic change event.
+    expect(audits[0]!.metadata).toEqual({
+      source: "app/app_subscriptions/update",
+      tier: "STARTER",
+    });
   });
 
   it("trial approval (trialEndsAt in future): grants WELCOME only, status TRIAL, NO PLAN_GRANT, audit row written", async () => {
@@ -116,6 +122,11 @@ describe("handleSubscriptionWebhook (integration)", () => {
       where: { shopId: shop.id, action: "subscription.activated" },
     });
     expect(audits).toHaveLength(1);
+    // #50 enrichment: the trial-approval activated row also carries the tier.
+    expect(audits[0]!.metadata).toEqual({
+      source: "app/app_subscriptions/update",
+      tier: "GROWTH",
+    });
   });
 
   it("trial approval then natural conversion to paid: WELCOME at approval, PLAN_GRANT only after trial elapses", async () => {
