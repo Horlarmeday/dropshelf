@@ -116,7 +116,6 @@ async function handleActivation(input: {
 }): Promise<void> {
   const { shop, isTrialing, previousPeriodEnd, nextPeriodEnd, ledger, db, log } =
     input;
-  const metadata = { source: "app/app_subscriptions/update" };
   if (shop.planTier === null) {
     log.warn(
       { shopId: shop.id },
@@ -124,6 +123,13 @@ async function handleActivation(input: {
     );
     return; // can't grant without a tier; defensive
   }
+
+  // Past the guard, planTier is a real PlanTier. Enrich subscription.activated
+  // with it so first-subscription tier is queryable (#50).
+  const metadata = {
+    source: "app/app_subscriptions/update",
+    tier: shop.planTier,
+  };
 
   const plan = getPlan(shop.planTier);
   if (isTrialing) {
@@ -212,7 +218,8 @@ async function handleActivation(input: {
       action: "subscription.renewed",
       targetType: "AppSubscription",
       targetId: shop.shopifySubscriptionId,
-      metadata,
+      // Renewal is not a tier event; keep the original source-only metadata.
+      metadata: { source: "app/app_subscriptions/update" },
     },
   });
   log.info(
