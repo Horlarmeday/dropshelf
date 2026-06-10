@@ -17,6 +17,9 @@ export type { SkipTrialInput, SkipTrialResult } from "./skipTrial";
 export { cancelSubscription } from "./cancelSubscription";
 export type { CancelSubscriptionInput } from "./cancelSubscription";
 
+export { recordPlanChange } from "./recordPlanChange";
+export type { RecordPlanChangeInput } from "./recordPlanChange";
+
 export { handleSubscriptionWebhook } from "./handleSubscriptionWebhook";
 export type { HandleSubscriptionWebhookInput } from "./handleSubscriptionWebhook";
 
