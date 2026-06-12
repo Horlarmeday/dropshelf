@@ -50,4 +50,37 @@ Band: `tdd:integration-first` (billing logic) + `tdd:test-after` (settings UI).
 - [ ] Manual smoke + visual review notes in PR (agent cannot drive a dev store).
 
 ## Review
-(to be filled at the end)
+
+**Overage source: Option A** (confirmed). `computeOveragePanel` derives the
+current period's overage as a read-only projection: count `BG_REMOVAL_DEBIT`
+rows since the latest `PLAN_GRANT` (the period boundary `monthlyReset` keys on),
+subtract the tier allotment, × `getPlan(tier).overageRateCents`. No
+`CreditTransaction` migration, no worker change. Same arithmetic #27's daily
+aggregation uses → can't drift. The AC's "rows flagged `overage: true`" is
+satisfied descriptively, not literally.
+
+**Upgrade split (Decision 5):** initiation (`upgradeSubscription`) sends
+`replacementBehavior: STANDARD` and returns `confirmationUrl` — grants nothing.
+The return route (`app.subscription.upgrade-return`) is the #50 call site: read
+`fromTier` → `upgradeGrant(+difference)` → overwrite `planTier` →
+`recordPlanChange(trigger:"upgrade")`. Idempotent on Shopify's double-hit.
+
+**Webhook boundary:** the `app_subscriptions/update` webhook stays a pure
+lifecycle status mirror — it can't recover `fromTier` (overwritten), so it does
+NOT issue the upgrade grant. The return route owns the tier transition.
+
+**Downgrade:** `scheduleDowngrade` persists `Shop.scheduledPlanTier` (effective
+= `currentPeriodEnd`), audits `subscription.downgrade_scheduled`, no ledger
+write, no clawback, idempotent. `cancelScheduledDowngrade` clears it +
+`subscription.downgrade_cancelled`. The period-end EFFECTING job is a later
+slice (marker comments in `scheduleDowngrade.ts`).
+
+**Verification:** unit 475 pass; issue-22 integration 23 pass; typecheck clean;
+new files lint clean; one pre-existing queue-integration flake fails identically
+on `main` (unrelated). Greps: plan_changed literal only in `recordPlanChange.ts`;
+no money literals in routes/orchestrators; `downgrade_effected` only in the type
+union + comments; no `console.log`. One additive nullable migration.
+
+**Visual-review gap (tdd:test-after):** card layout, plan-comparison modals,
+confirmation dialogs, scheduled-downgrade banner — human click-through needed
+(agent can't drive a dev store).
