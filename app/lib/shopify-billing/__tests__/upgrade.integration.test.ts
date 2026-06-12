@@ -109,7 +109,6 @@ describe("upgrade flow (#22)", () => {
       newSubscriptionId: "gid://shopify/AppSubscription/new",
       db: prisma,
       ledger,
-      billingClient,
     });
 
     const upgradeGrants = await prisma.creditTransaction.findMany({
@@ -151,7 +150,6 @@ describe("upgrade flow (#22)", () => {
       newSubscriptionId: "gid://shopify/AppSubscription/new",
       db: prisma,
       ledger,
-      billingClient,
     });
 
     const reloaded = await prisma.shop.findUniqueOrThrow({ where: { id: shop.id } });
@@ -173,7 +171,6 @@ describe("upgrade flow (#22)", () => {
       newSubscriptionId: "gid://shopify/AppSubscription/new",
       db: prisma,
       ledger,
-      billingClient,
     });
 
     const planChanged = await prisma.auditLog.findMany({
@@ -205,7 +202,6 @@ describe("upgrade flow (#22)", () => {
       newSubscriptionId: "gid://shopify/AppSubscription/new",
       db: prisma,
       ledger,
-      billingClient,
     };
     await finalizeUpgrade(args);
     await finalizeUpgrade(args); // replay
@@ -240,7 +236,6 @@ describe("upgrade flow (#22)", () => {
       newSubscriptionId: "gid://shopify/AppSubscription/g",
       db: prisma,
       ledger,
-      billingClient,
     });
 
     const grants = await prisma.creditTransaction.findMany({
