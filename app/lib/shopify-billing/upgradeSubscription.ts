@@ -21,6 +21,7 @@
 import type { PrismaClient } from "@prisma/client";
 
 import { BillingClientError } from "./errors";
+import { hasCapExceededError } from "./capRaise";
 import { IllegalDowngradeError } from "../credit-ledger/errors";
 import type { ShopifyBillingClient } from "./billingClient";
 import { getPlan } from "../pricing/plans";
@@ -39,6 +40,11 @@ export interface UpgradeSubscriptionInput {
 export interface UpgradeSubscriptionResult {
   readonly confirmationUrl: string;
   readonly subscriptionId: string;
+  // True when Shopify rejected the prorated charge because it exceeds the
+  // merchant's approved capped amount. `confirmationUrl` then points at the
+  // cap-raise approval page; the route routes the merchant there via
+  // useBillingRedirect instead of showing an error.
+  readonly capExceeded: boolean;
 }
 
 export async function upgradeSubscription(
@@ -90,13 +96,22 @@ export async function upgradeSubscription(
   });
 
   if (result.userErrors.length > 0) {
-    // Includes the cap-exceeded case — the route inspects BillingClientError's
-    // userErrors to decide whether to surface a cap-raise redirect.
+    // Cap-exceeded is recoverable: Shopify still hands back a confirmationUrl
+    // that doubles as the cap-raise approval page. Surface it so the route can
+    // redirect the merchant there. Any OTHER userError is a real failure.
+    if (hasCapExceededError(result.userErrors)) {
+      return {
+        confirmationUrl: result.confirmationUrl,
+        subscriptionId: result.subscriptionId,
+        capExceeded: true,
+      };
+    }
     throw new BillingClientError(result.userErrors);
   }
 
   return {
     confirmationUrl: result.confirmationUrl,
     subscriptionId: result.subscriptionId,
+    capExceeded: false,
   };
 }
