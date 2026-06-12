@@ -76,21 +76,11 @@ describe("Settings Plan & Billing routes (#22)", () => {
     });
 
     const { loader } = await import("../app.settings._index");
-    const data = (await loader({
+    const data = await loader({
       request: new Request("https://example.com/app/settings"),
       params: {},
       context: {},
-    } as Parameters<typeof loader>[0])) as {
-      planBilling: {
-        plan: { monthlyPriceCents: number; monthlyCreditAllotment: number };
-        subscriptionStatus: string;
-        creditBalance: number;
-        scheduledPlanTier: string | null;
-        overage: { overageRateCents: number };
-        upgradeTiers: { tier: string }[];
-        downgradeTiers: { tier: string }[];
-      };
-    };
+    } as Parameters<typeof loader>[0]);
 
     const pb = data.planBilling;
     expect(pb.plan.monthlyPriceCents).toBe(getPlan("GROWTH").monthlyPriceCents);

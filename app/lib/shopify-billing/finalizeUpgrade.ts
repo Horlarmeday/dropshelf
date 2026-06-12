@@ -23,7 +23,7 @@
 
 import type { PlanTier, PrismaClient } from "@prisma/client";
 
-import { recordPlanChange } from "./recordPlanChange";
+import { recordPlanChange, PLAN_CHANGED_ACTION } from "./recordPlanChange";
 import { upgradeGrant } from "../credit-ledger/upgradeGrant";
 import type { CreditTransactionRepository } from "../credit-ledger/repository";
 import { logger as defaultLogger, type Logger } from "../logger";
@@ -52,7 +52,7 @@ export async function finalizeUpgrade(
   const alreadyFinalized = await input.db.auditLog.findFirst({
     where: {
       shopId: input.shopId,
-      action: "subscription.plan_changed",
+      action: PLAN_CHANGED_ACTION,
       metadata: {
         path: ["toSubscriptionId"],
         equals: input.newSubscriptionId,
