@@ -19,12 +19,21 @@ import type {
   UserError,
 } from "./types";
 
+// Shopify's AppSubscriptionReplacementBehavior. `STANDARD` cancels the merchant's
+// existing active subscription and prorates the swap — the upgrade path (#22).
+// Omitted entirely on a fresh subscribe (plan-picker / skip-trial), where there
+// is no active subscription to replace.
+export type AppSubscriptionReplacementBehavior = "STANDARD";
+
 export interface SubscriptionCreateInput {
   readonly shopDomain: string;
   readonly name: string;
   readonly cappedAmountCents: number;
   readonly returnUrl: string;
   readonly trialDays?: number;
+  // Set to "STANDARD" on an upgrade so Shopify replaces the active subscription
+  // and prorates immediately (issue #22). Left undefined on a first subscribe.
+  readonly replacementBehavior?: AppSubscriptionReplacementBehavior;
   readonly lineItems: readonly AppSubscriptionLineItem[];
 }
 
@@ -91,6 +100,7 @@ const APP_SUBSCRIPTION_CREATE = /* GraphQL */ `
     $returnUrl: URL!
     $test: Boolean
     $trialDays: Int
+    $replacementBehavior: AppSubscriptionReplacementBehavior
     $lineItems: [AppSubscriptionLineItemInput!]!
   ) {
     appSubscriptionCreate(
@@ -98,6 +108,7 @@ const APP_SUBSCRIPTION_CREATE = /* GraphQL */ `
       returnUrl: $returnUrl
       test: $test
       trialDays: $trialDays
+      replacementBehavior: $replacementBehavior
       lineItems: $lineItems
     ) {
       appSubscription { id }
@@ -190,6 +201,9 @@ export class ShopifyBillingClientImpl implements ShopifyBillingClient {
         returnUrl: input.returnUrl,
         test: isTestCharge(),
         ...(input.trialDays !== undefined ? { trialDays: input.trialDays } : {}),
+        ...(input.replacementBehavior !== undefined
+          ? { replacementBehavior: input.replacementBehavior }
+          : {}),
         lineItems: input.lineItems,
       },
     );

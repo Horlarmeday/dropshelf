@@ -17,6 +17,12 @@
 
 import type { PlanTier, PrismaClient, Prisma } from "@prisma/client";
 
+// The single audit action this funnel writes. Exported so orchestrators that
+// need to DETECT a prior plan-change row (e.g. #22's idempotency guard) can key
+// off the same constant instead of re-inlining the literal — the literal lives
+// only here.
+export const PLAN_CHANGED_ACTION = "subscription.plan_changed";
+
 export interface RecordPlanChangeInput {
   readonly db: PrismaClient;
   readonly shopId: string;
@@ -41,7 +47,7 @@ export async function recordPlanChange(
   await input.db.auditLog.create({
     data: {
       shopId: input.shopId,
-      action: "subscription.plan_changed",
+      action: PLAN_CHANGED_ACTION,
       targetType: "AppSubscription",
       targetId: input.toSubscriptionId,
       metadata,

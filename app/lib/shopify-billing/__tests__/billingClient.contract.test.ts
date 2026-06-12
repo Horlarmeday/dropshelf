@@ -65,6 +65,30 @@ describe("ShopifyBillingClient contract", () => {
     expect(result.userErrors).toEqual([]);
   });
 
+  it("fake records replacementBehavior on the upgrade path (#22)", async () => {
+    const fake = makeFakeBillingClient();
+    const input: SubscriptionCreateInput = {
+      shopDomain: "example.myshopify.com",
+      name: "DropShelf Growth",
+      cappedAmountCents: 129000,
+      returnUrl: "https://example.com/return",
+      replacementBehavior: "STANDARD",
+      lineItems: [
+        {
+          plan: {
+            appRecurringPricingDetails: {
+              price: { amount: 129, currencyCode: "USD" },
+              interval: "EVERY_30_DAYS",
+            },
+          },
+        },
+      ],
+    };
+    await fake.subscriptionCreate(input);
+    expect(fake.calls.subscriptionCreate).toHaveLength(1);
+    expect(fake.calls.subscriptionCreate[0]!.replacementBehavior).toBe("STANDARD");
+  });
+
   it("fake subscriptionCancel returns a SubscriptionCancelResult shape", async () => {
     const fake = makeFakeBillingClient();
     const input: SubscriptionCancelInput = {

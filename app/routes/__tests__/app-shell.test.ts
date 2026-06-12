@@ -27,8 +27,12 @@ vi.mock("../../shopify.server", () => ({
 // Mock db.server so this stays a unit test. The /app loader now upserts a
 // Shop row and consults requireActiveSubscription; integration coverage for
 // that flow lives in the requireActiveSubscription integration suite.
-vi.mock("../../db.server", () => ({
-  default: {
+vi.mock("../../db.server", () => {
+  // The /app/settings loader (#22) builds a PrismaCreditTransactionRepository to
+  // compute the live overage panel; the repo calls client.$extends and reads the
+  // ledger. Stub both so this stays a unit test (the real flow is covered by the
+  // settings plan-billing integration suite).
+  const db: Record<string, unknown> = {
     shop: {
       upsert: vi.fn(async () => ({
         id: "shop-1",
@@ -39,7 +43,16 @@ vi.mock("../../db.server", () => ({
         id: "shop-1",
         shopifyDomain: "example.myshopify.com",
         subscriptionStatus: "ACTIVE",
+        planTier: "STARTER",
+        creditBalanceCache: 0,
+        currentPeriodEnd: null,
+        scheduledPlanTier: null,
+        brandCanvasHex: null,
+        brandCanvasR2Key: null,
       })),
+    },
+    creditTransaction: {
+      findMany: vi.fn(async () => []),
     },
     // The Drops home loader (#20) splits the shop's Drops and batches the
     // needsReview / progress / photo enrichment. With no Drops every query
@@ -56,8 +69,12 @@ vi.mock("../../db.server", () => ({
       // uses the bundled fallback illustration.
       findFirst: vi.fn(async () => null),
     },
-  },
-}));
+  };
+  // PrismaCreditTransactionRepository calls client.$extends and expects the
+  // extended client to expose the same model methods — return the same stub.
+  db.$extends = vi.fn(() => db);
+  return { default: db };
+});
 
 const buildRequest = (path: string) =>
   new Request(`https://example.myshopify.com${path}`);
@@ -167,11 +184,14 @@ describe("top-nav route loaders", () => {
     } as Parameters<typeof loader>[0]);
     expect(authenticateAdmin).toHaveBeenCalled();
     // Shop has no canvas fields set → default #ffffff solid; no processed asset
-    // → the bundled sample-subject fallback URL.
+    // → the bundled sample-subject fallback URL. As of #22 the brand-canvas
+    // block is nested under `brandCanvas` alongside the new `planBilling` block.
     expect(result).toMatchObject({
-      kind: "hex",
-      hex: "#ffffff",
-      textureUrl: null,
+      brandCanvas: {
+        kind: "hex",
+        hex: "#ffffff",
+        textureUrl: null,
+      },
     });
   });
 

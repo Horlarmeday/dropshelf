@@ -37,7 +37,32 @@ export type {
   GetSubscriptionResult,
   UsageRecordCreateInput,
   UsageRecordCreateResult,
+  AppSubscriptionReplacementBehavior,
 } from "./billingClient";
+
+export { upgradeSubscription } from "./upgradeSubscription";
+export type {
+  UpgradeSubscriptionInput,
+  UpgradeSubscriptionResult,
+} from "./upgradeSubscription";
+
+export { finalizeUpgrade } from "./finalizeUpgrade";
+export type { FinalizeUpgradeInput } from "./finalizeUpgrade";
+
+export { scheduleDowngrade } from "./scheduleDowngrade";
+export type {
+  ScheduleDowngradeInput,
+  ScheduleDowngradeResult,
+} from "./scheduleDowngrade";
+
+export { cancelScheduledDowngrade } from "./cancelScheduledDowngrade";
+export type { CancelScheduledDowngradeInput } from "./cancelScheduledDowngrade";
+
+export { computeOveragePanel } from "./overagePanel";
+export type {
+  ComputeOveragePanelInput,
+  OveragePanel,
+} from "./overagePanel";
 
 export {
   BillingClientError,

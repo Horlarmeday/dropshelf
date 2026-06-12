@@ -76,6 +76,13 @@ model Shop {
   currentPeriodEnd      DateTime?
   cappedAmountCents     Int?
 
+  // Pending downgrade queue (#22). Null = no scheduled downgrade. When set, the
+  // merchant has scheduled a move to a lower tier that takes effect at
+  // `currentPeriodEnd` (no separate effective-at column — period end is the
+  // single source of truth). The change is APPLIED by a later ops slice that
+  // advances on `currentPeriodEnd`; #22 only persists, displays, and cancels it.
+  scheduledPlanTier PlanTier?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

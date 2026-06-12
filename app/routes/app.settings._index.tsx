@@ -31,6 +31,14 @@ import { SaveBar } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { putObject, signGet, SUPPORTED_MIME_TYPES } from "../lib/r2/storage";
+import { getPlan } from "../lib/pricing/plans";
+import type { PlanConfig, PlanTier } from "../lib/pricing/types";
+import { computeOveragePanel } from "../lib/shopify-billing";
+import { PrismaCreditTransactionRepository } from "../lib/credit-ledger/repository";
+import { PlanBillingSection } from "../components/settings/PlanBillingSection";
+import type {
+  PlanBillingLoaderData,
+} from "../components/settings/PlanBillingSection";
 // Client-safe canvas constants/types (no node: deps) — used by the component.
 // MUST come from the `.shared` module, not `brandCanvas.ts`, which imports
 // `node:crypto` and would break the client bundle (the route module fails to
@@ -74,12 +82,37 @@ interface BrandCanvasLoaderData {
   readonly sampleSubjectUrl: string;
 }
 
+interface SettingsLoaderData {
+  readonly brandCanvas: BrandCanvasLoaderData;
+  readonly planBilling: PlanBillingLoaderData;
+}
+
+// All money/credit numbers come from getPlan — the loader never copies a literal.
+function planSummary(tier: PlanTier): PlanBillingLoaderData["plan"] {
+  const plan: PlanConfig = getPlan(tier);
+  return {
+    tier: plan.tier,
+    monthlyPriceCents: plan.monthlyPriceCents,
+    monthlyCreditAllotment: plan.monthlyCreditAllotment,
+    overageRateCents: plan.overageRateCents,
+  };
+}
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
 
   const shop = await db.shop.findUniqueOrThrow({
     where: { shopifyDomain: session.shop },
-    select: { id: true, brandCanvasHex: true, brandCanvasR2Key: true },
+    select: {
+      id: true,
+      brandCanvasHex: true,
+      brandCanvasR2Key: true,
+      planTier: true,
+      subscriptionStatus: true,
+      creditBalanceCache: true,
+      currentPeriodEnd: true,
+      scheduledPlanTier: true,
+    },
   });
 
   const state = resolveBrandCanvasState(shop);
@@ -99,14 +132,50 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       ? await signGet(recentProcessed.r2KeyProcessed, { ttlSeconds: 3600 })
       : SAMPLE_SUBJECT_FALLBACK_URL;
 
-  const data: BrandCanvasLoaderData = {
-    kind: state.kind,
-    hex: state.hex,
-    textureUrl,
-    sampleSubjectUrl,
+  // ── Plan & Billing ──────────────────────────────────────────────────────
+  // The guard (requireActiveSubscription) only lets TRIAL/ACTIVE shops reach
+  // /app/*, so planTier is non-null here in practice; default to STARTER
+  // defensively so a half-provisioned shop still renders rather than throwing.
+  const tier: PlanTier = shop.planTier ?? "STARTER";
+  const ledger = new PrismaCreditTransactionRepository(db);
+  const overage = await computeOveragePanel({ shopId: shop.id, tier, ledger });
+
+  const planBilling: PlanBillingLoaderData = {
+    plan: planSummary(tier),
+    subscriptionStatus: shop.subscriptionStatus,
+    creditBalance: shop.creditBalanceCache,
+    currentPeriodEnd: shop.currentPeriodEnd?.toISOString() ?? null,
+    scheduledPlanTier: shop.scheduledPlanTier,
+    scheduledPlan:
+      shop.scheduledPlanTier !== null
+        ? planSummary(shop.scheduledPlanTier)
+        : null,
+    overage,
+    upgradeTiers: UPGRADE_DOWNGRADE_TIERS.filter(
+      (t) => getPlan(t).monthlyCreditAllotment > getPlan(tier).monthlyCreditAllotment,
+    ).map(planSummary),
+    downgradeTiers: UPGRADE_DOWNGRADE_TIERS.filter(
+      (t) => getPlan(t).monthlyCreditAllotment < getPlan(tier).monthlyCreditAllotment,
+    ).map(planSummary),
+  };
+
+  const data: SettingsLoaderData = {
+    brandCanvas: {
+      kind: state.kind,
+      hex: state.hex,
+      textureUrl,
+      sampleSubjectUrl,
+    },
+    planBilling,
   };
   return data;
 };
+
+const UPGRADE_DOWNGRADE_TIERS: readonly PlanTier[] = [
+  "STARTER",
+  "GROWTH",
+  "SCALE",
+];
 
 interface BrandCanvasActionData {
   readonly ok?: true;
@@ -236,16 +305,16 @@ function readValuesProp(e: Event): string[] {
 
 export default function SettingsIndex() {
   const { t } = useTranslation();
-  const data = useLoaderData<typeof loader>() as BrandCanvasLoaderData;
+  const data = useLoaderData<typeof loader>() as SettingsLoaderData;
 
   return (
     <s-page heading={t("settings.title")}>
       <s-section heading={t("settings.brandCanvas.heading")}>
-        <BrandCanvasSection data={data} />
+        <BrandCanvasSection data={data.brandCanvas} />
       </s-section>
 
       <s-section heading={t("settings.planBilling.heading")}>
-        <s-paragraph>{t("settings.planBilling.placeholder")}</s-paragraph>
+        <PlanBillingSection data={data.planBilling} />
       </s-section>
 
       <s-section heading={t("settings.colorLibrary.heading")}>
